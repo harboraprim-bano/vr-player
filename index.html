@@ -23,8 +23,8 @@ canvas{width:100vw;height:100vh;display:block;touch-action:none}
   <label>موضع الفيديو<input type="range" id="seek" min="0" max="1" step=".001" value="0"></label>
   <label><span><input type="checkbox" id="key"> شاشة خضراء (إزالة لون)</span><input type="color" id="keyc" value="#00ff00"></label>
   <label>لون الخلفية<input type="color" id="bgc" value="#000000"></label>
-  <label><span><input type="checkbox" id="hands"> إظهار اليدين</span><span><input type="checkbox" id="touch"> التفاعل باليد</span></label>
-  <label><span><input type="checkbox" id="cut"> قص الخطوط</span><span><input type="checkbox" id="fill"> الحشو من الإطار</span></label>
+  <label><span><input type="checkbox" id="hands"> إظهار اليدين</span><span><input type="checkbox" id="touch"> التفاعل باليد</span><span><input type="checkbox" id="nose"> تلامس الأنف</span></label>
+  <label><span><input type="checkbox" id="cut"> قص الخطوط</span><span>الحشو <select id="fill"><option value="0">بلا</option><option value="1">من الإطار</option><option value="2">لون الخلفية</option></select></span></label>
   <label>دقة المجسم<select id="q"><option value="256">خفيفة</option><option value="384">متوازنة</option><option value="512">عالية</option></select></label>
  </div>
  <small>في النظارة باليد: صفّق لإظهار الواجهة، وصفّق مرة أخرى لإخفائها. المس الأزرار بسبّابتك، أو أشر من بعيد واقرص.</small>
@@ -38,8 +38,8 @@ const gl=$('c').getContext('webgl2',{xrCompatible:true,antialias:true});
 /* ================= الإعدادات ================= */
 const DEF={scale:1,strength:1,anchorLock:1,bright:1,contrast:1,sat:1,volume:1,
  key:false,keyColor:[0,1,0],tol:.22,soft:.08,spill:.5,bg:[0,0,0],passthrough:false,quality:384,
- showHands:true,touch:true,safe:.4,softness:1,menuPos:null,
- cut:false,cutAmount:.5,fill:false};
+ showHands:true,touch:true,pushDist:0,noseTouch:true,softness:1,menuPos:null,
+ cut:false,cutAmount:.5,fillMode:0};
 const S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('depthPlayer')||'{}'));}catch{}
 const save=()=>{try{localStorage.setItem('depthPlayer',JSON.stringify(S));}catch{}};
@@ -64,13 +64,13 @@ const CTL={
  tol:prop('حساسية اللون','tol',.02,.7,.02),
  soft:prop('نعومة الحواف','soft',.01,.3,.01),
  spill:prop('تنظيف الانعكاس','spill',0,1,.1),
- safe:prop('أقرب مسافة (م)','safe',0,1,.1),
+ safe:prop('دفع الرأس (م)','pushDist',0,1,.1),
  softness:prop('طراوة اللمس','softness',.2,2,.2),
  cutAmount:prop('مقدار القص','cutAmount',0,1,.1)};
 const set=(c,x)=>c[2](clamp(x,c[3],c[4]));
 function reset(){yaw0=pitch0=0;move=[0,0,0];
  S.menuPos=null;if(menuOpen)showMenu(true);
- for(const k of['scale','strength','anchorLock','bright','contrast','sat','safe','softness','cutAmount'])S[k]=DEF[k];save();}
+ for(const k of['scale','strength','anchorLock','bright','contrast','sat','pushDist','softness','cutAmount'])S[k]=DEF[k];save();}
 const toggle=()=>v.paused?v.play():v.pause();
 const seekTo=t=>{if(v.duration)v.currentTime=clamp(t,0,v.duration-.05);};
 const skip=t=>seekTo(v.currentTime+t);
@@ -98,7 +98,7 @@ function program(vs,fs){
 const meshProg=program(`#version 300 es
 uniform sampler2D T;uniform mat4 P,V;uniform mat3 M;uniform float strength,scale;uniform vec3 origin,move;uniform int G;uniform highp int useCut;out vec2 uv;out float jump;
 float invAt(vec2 p){return textureLod(T,vec2(p.x,.5+(1.-clamp(p.y,.001,.999))*.5),0.).r/.2;}
-uniform vec3 headPos;uniform float safe,touchR[8];uniform vec4 touch[8];
+uniform vec3 headPos;uniform float safe,touchR[9];uniform vec4 touch[9];
 const float PI=3.14159265;
 void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
  float w=invAt(uv);
@@ -114,7 +114,7 @@ void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
  if(hd<2.*safe)q=headPos+away/max(hd,1e-4)*(safe+hd*hd/(4.*safe));
  // لمس طري: انخفاض تحت اليد وانتفاخ خفيف حوله، والقيمة السالبة هي ارتداد الاهتزاز
  vec3 bend=vec3(0);float total=0.;
- for(int k=0;k<8;k++){float a=touch[k].w,R=touchR[k];if(abs(a)<.001)continue;
+ for(int k=0;k<9;k++){float a=touch[k].w,R=touchR[k];if(abs(a)<.001)continue;
   vec3 off=q-touch[k].xyz;float x=length(off)/R;if(x>3.)continue;
   float dent=exp(-x*x),ring=exp(-(x-1.7)*(x-1.7)*3.);
   vec3 ray=normalize(q),side=off-ray*dot(off,ray);
@@ -167,9 +167,25 @@ void main(){vec2 p=ndc*.5+.5;vec3 c=vec3(0);
  for(int i=0;i<6;i++)for(int j=0;j<6;j++){vec2 q=p+(vec2(i,j)-2.5)/160.;
   c+=texture(T,vec2(q.x,(1.-clamp(q.y,.001,.999))*.5)).rgb;}
  o=vec4(c/36.,1);}`);
+// حشو الخلفية: يبدأ من صورة صغيرة (اللون + العمق) ثم ينشر ألوان الأبعد فوق كل ما هو أقرب منه
+const seedProg=program(fullScreen,`#version 300 es
+precision highp float;uniform sampler2D T;in vec2 ndc;out vec4 o;
+void main(){vec2 p=ndc*.5+.5;float y=(1.-clamp(p.y,.001,.999))*.5;
+ float d=texture(T,vec2(p.x,y+.5)).r;
+ // حافتا الصورة يضع لهما المحوّل عمقاً ثابتاً، فلا تُعطى أولوية على الخلفية الحقيقية
+ if(abs(p.x-.5)>.4)d+=.04;
+ o=vec4(texture(T,vec2(p.x,y)).rgb,d);}`);
+const spreadProg=program(fullScreen,`#version 300 es
+precision highp float;uniform sampler2D B;uniform float stp;in vec2 ndc;out vec4 o;
+void main(){vec2 p=ndc*.5+.5;vec4 s[9];float far=1.;
+ for(int i=0;i<9;i++){s[i]=texture(B,p+vec2(i%3-1,i/3-1)*stp);far=min(far,s[i].a);}
+ vec4 sum=vec4(0);float total=0.;
+ for(int i=0;i<9;i++){float w=exp(-(s[i].a-far)/(.12*far+.006));sum+=s[i]*w;total+=w;}
+ o=sum/total;}`);
 const backProg=program(fullScreen,`#version 300 es
-precision highp float;uniform sampler2D B;uniform mat4 P,V;uniform mat3 M;uniform float bright;in vec2 ndc;out vec4 o;
+precision highp float;uniform sampler2D B;uniform mat4 P,V;uniform mat3 M;uniform float bright,tol,soft;uniform int useKey;uniform vec3 keyColor;in vec2 ndc;out vec4 o;
 const float PI=3.14159265;
+vec2 chroma(vec3 c){return vec2(dot(c,vec3(-.169,-.331,.5)),dot(c,vec3(.5,-.419,-.081)));}
 void main(){
  // اتجاه النظر لهذا البكسل في إحداثيات المشهد
  vec3 eye=vec3((ndc.x+P[2][0])/P[0][0],(ndc.y+P[2][1])/P[1][1],-1);
@@ -178,28 +194,46 @@ void main(){
  if(abs(gx)>PI/2.)discard;
  vec2 p=vec2(gx,gy)/PI+.5;vec3 c=vec3(0);
  for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++)c+=texture(B,p+vec2(i,j)/96.).rgb;
- o=vec4(c/25.*bright,1);}`);
-const BS=96,blurTex=gl.createTexture(),blurFbo=gl.createFramebuffer();
-gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,blurTex);
-gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,BS,BS,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);
-for(const p of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);
-gl.bindFramebuffer(gl.FRAMEBUFFER,blurFbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,blurTex,0);
+ c/=25.;
+ // مع الشاشة الخضراء: لون المفتاح في الحشو يُحذف أيضاً
+ if(useKey==1){vec2 k=chroma(keyColor);
+  if((length(k)>.15?distance(chroma(c),k):distance(c,keyColor)*.6)<tol+soft*.5)discard;}
+ o=vec4(c*bright,1);}`);
+const BS=128;
+const targets=[0,1].map(()=>{
+ const tex=gl.createTexture(),fbo=gl.createFramebuffer();
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,tex);
+ gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,BS,BS,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+ for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);
+ for(const p of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tex,0);
+ return{tex,fbo};});
 gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE0);
-let blurred=-1;
+let blurred=-1,fillTex=targets[0].tex;
 // تُحدَّث مرة لكل إطار فيديو جديد، قبل الرسم على الشاشة
 function prepareFill(){
- if(!S.fill||S.key||!got||blurred===lastTime)return;blurred=lastTime;
- gl.bindFramebuffer(gl.FRAMEBUFFER,blurFbo);gl.viewport(0,0,BS,BS);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);
- gl.useProgram(blurProg);gl.uniform1i(blurProg.u('T'),0);gl.drawArrays(gl.TRIANGLES,0,3);
+ if(!S.fillMode||!got||blurred===lastTime)return;blurred=lastTime;
+ gl.viewport(0,0,BS,BS);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);
+ const pass=(prog,to)=>{gl.bindFramebuffer(gl.FRAMEBUFFER,targets[to].fbo);gl.useProgram(prog);gl.drawArrays(gl.TRIANGLES,0,3);fillTex=targets[to].tex;};
+ if(S.fillMode===1){gl.useProgram(blurProg);gl.uniform1i(blurProg.u('T'),0);pass(blurProg,0);}
+ else{
+  gl.useProgram(seedProg);gl.uniform1i(seedProg.u('T'),0);pass(seedProg,0);
+  gl.useProgram(spreadProg);gl.uniform1i(spreadProg.u('B'),2);
+  // خطوات تتناقص لتصل ألوان الخلفية إلى وسط أي فراغ كبير
+  [32,16,8,4,2,1].forEach((step,i)=>{
+   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,targets[i%2].tex);
+   gl.useProgram(spreadProg);gl.uniform1f(spreadProg.u('stp'),step/BS);pass(spreadProg,(i+1)%2);});
+ }
  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+ gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,fillTex);gl.activeTexture(gl.TEXTURE0);
 }
 function drawFill(P,V){
- // مع الشاشة الخضراء تبقى الفراغات للغرفة أو للون الخلفية
- if(!S.fill||S.key)return;
+ if(!S.fillMode)return;
  const u=backProg.u;gl.useProgram(backProg);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
  gl.uniform1i(u('B'),2);gl.uniformMatrix4fv(u('P'),false,P);gl.uniformMatrix4fv(u('V'),false,V);
- gl.uniformMatrix3fv(u('M'),false,rot());gl.uniform1f(u('bright'),S.bright);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.uniformMatrix3fv(u('M'),false,rot());gl.uniform1f(u('bright'),S.bright);
+ gl.uniform1i(u('useKey'),S.key?1:0);gl.uniform3fv(u('keyColor'),S.keyColor);gl.uniform1f(u('tol'),S.tol);gl.uniform1f(u('soft'),S.soft);
+ gl.drawArrays(gl.TRIANGLES,0,3);
 }
 
 const indexBuf=gl.createBuffer();let indexCount=0;
@@ -234,7 +268,7 @@ function drawMesh(P,V){
  gl.uniform1i(u('T'),0);gl.uniform1i(u('G'),S.quality);
  gl.uniformMatrix4fv(u('P'),false,P);gl.uniformMatrix4fv(u('V'),false,V);gl.uniformMatrix3fv(u('M'),false,rot());
  gl.uniform3fv(u('origin'),origin);gl.uniform3fv(u('move'),move);
- gl.uniform3fv(u('headPos'),headLocal);gl.uniform1f(u('safe'),S.safe);gl.uniform4fv(u('touch[0]'),touchData);gl.uniform1fv(u('touchR[0]'),touchRadius);
+ gl.uniform3fv(u('headPos'),headLocal);gl.uniform1f(u('safe'),S.pushDist);gl.uniform4fv(u('touch[0]'),touchData);gl.uniform1fv(u('touchR[0]'),touchRadius);
  for(const k of['strength','scale','tol','soft','spill','bright','contrast','sat'])gl.uniform1f(u(k),S[k]);
  gl.uniform1i(u('useCut'),S.cut?1:0);gl.uniform1f(u('cutAmount'),S.cutAmount);
  gl.uniform1i(u('useKey'),S.key?1:0);gl.uniform3fv(u('keyColor'),S.keyColor);
@@ -334,12 +368,12 @@ function layout(){
   btn(768,572,232,82,'إعادة ضبط',reset,{icon:'reset'});
   btn(24,664,236,92,'قص الخطوط',()=>{S.cut=!S.cut;save();},{on:S.cut,icon:'cut'});
   stepper(272,664,480,92,CTL.cutAmount);
-  btn(764,664,236,92,'الحشو',()=>{S.fill=!S.fill;blurred=-1;save();},{on:S.fill,icon:'image'});
+  btn(764,664,236,92,['بلا حشو','حشو: الإطار','حشو: الخلفية'][S.fillMode],()=>{S.fillMode=(S.fillMode+1)%3;blurred=-2;save();},{on:S.fillMode>0,icon:'image'});
  }else if(tab===3){
-  const flip=(y,name,k,ic)=>btn(152,y,720,100,name+(S[k]?': تعمل':': متوقفة'),()=>{S[k]=!S[k];save();},{on:S[k],icon:ic});
-  flip(140,'إظهار اليدين','showHands','eye');flip(265,'التفاعل باليد','touch','hand');
-  stepper(152,420,720,100,CTL.softness);stepper(152,545,720,100,CTL.safe);
-  items.push({x:152,y:660,w:720,h:60,text:'المسافة 0 تعطّل دفع المشهد عن رأسك'});
+  const flip=(y,name,k,ic)=>btn(152,y,720,95,name+(S[k]?': تعمل':': متوقفة'),()=>{S[k]=!S[k];save();},{on:S[k],icon:ic});
+  flip(120,'إظهار اليدين','showHands','eye');flip(230,'التفاعل باليد','touch','hand');flip(340,'تلامس الأنف','noseTouch','target');
+  stepper(152,465,720,90,CTL.safe);stepper(152,575,720,90,CTL.softness);
+  items.push({x:152,y:690,w:720,h:50,text:'دفع الرأس 0 = متوقف (الأقرب للواقع)'});
  }else{
   items.push({x:24,y:120,w:420,h:420,video:true,pick:true});
   items.push({x:24,y:545,w:420,h:50,text:'المس الصورة لالتقاط اللون'});
@@ -500,8 +534,8 @@ function drawOverlay(P,V,vh,cursors){
 /* ================= اللمس ================= */
 // أطراف الإبهام والسبابة والوسطى والكف لكل يد
 const CONTACTS=[['thumb',.035],['tip',.035],['middle',.035],['palm',.06]];
-const touchData=new Float32Array(32),touchRadius=new Float32Array(8);let headLocal=[0,0,0];
-const springs=[...Array(8)].map(()=>({a:0,v:0,point:[0,0,0],on:false}));
+const touchData=new Float32Array(36),touchRadius=new Float32Array(9);let headLocal=[0,0,0];
+const springs=[...Array(9)].map(()=>({a:0,v:0,point:[0,0,0],on:false}));
 const dc=document.createElement('canvas');dc.width=dc.height=128;
 const d2=dc.getContext('2d',{willReadFrequently:true});let depthPix=null,depthAt=0;
 // من إحداثيات الغرفة إلى إحداثيات المشهد
@@ -513,30 +547,35 @@ function surfaceAt(d){
  const x=Math.round(clamp(gx/Math.PI+.5,0,1)*127),y=Math.round(clamp(.5-gy/Math.PI,0,1)*127);
  const inv=depthPix[(y*128+x)*4]/255/.2;
  let r=S.scale/Math.max(.7+(inv-.7)*S.strength,.05);
- const m=S.safe,away=d.map((x,i)=>x*r-headLocal[i]),hd=len(away);
+ const m=S.pushDist,away=d.map((x,i)=>x*r-headLocal[i]),hd=len(away);
  if(hd<2*m)r=len(away.map((x,i)=>headLocal[i]+x/(hd||1)*(m+hd*hd/(4*m))));
  return r;
 }
 function updateTouch(dt,now){
  headLocal=toScene(head.p);
- const active=S.touch&&!quad&&got;
- if(active&&Object.keys(hands).length&&now-depthAt>80&&v.readyState>=2){
+ const active=S.touch&&!quad&&got,nose=S.noseTouch&&!quad&&got;
+ if((nose||active&&Object.keys(hands).length)&&now-depthAt>80&&v.readyState>=2){
   d2.drawImage(v,0,v.videoHeight/2,v.videoWidth,v.videoHeight/2,0,0,128,128);
   depthPix=d2.getImageData(0,0,128,128).data;depthAt=now;
  }
- ['left','right'].forEach((side,h)=>CONTACTS.forEach(([name,radius],j)=>{
-  const i=h*4+j,s=springs[i],pos=active&&hands[side]?.[name];
-  let target=0;s.on=false;
+ // طرف الأنف: أمام العينين وتحتهما بنحو 3 سم
+ const{m}=head,noseTip=head.p.map((x,i)=>x-m[8+i]*.03-m[4+i]*.03);
+ const contact=(i,radius,pos,enabled,deepest)=>{
+  const s=springs[i];let target=0;s.on=false;
   if(pos){
    const q=toScene(pos),dist=len(q),dir=q.map(x=>x/(dist||1)),surf=surfaceAt(dir);
    const depth=dist+radius*.5-surf;
-   if(depth>0){target=Math.min(depth,.12)*S.softness;s.on=true;s.point=dir.map(x=>x*surf);}
+   if(depth>0){target=Math.min(depth,deepest)*S.softness;s.on=true;s.point=dir.map(x=>x*surf);}
   }
   // نابض قليل التخميد: يتبع الضغط ثم يهتز عند رفع اليد
   s.v+=((target-s.a)*260-s.v*9)*dt;s.a=clamp(s.a+s.v*dt,-.12,.2);
-  if(!active){s.a=0;s.v=0;}
+  if(!enabled){s.a=0;s.v=0;}
   touchData.set([...s.point,s.a],i*4);touchRadius[i]=radius*1.8;
- }));
+ };
+ ['left','right'].forEach((side,h)=>CONTACTS.forEach(([name,radius],j)=>
+  contact(h*4+j,radius,active&&hands[side]?.[name],active,.12)));
+ // انضغاط الأنف صغير: يُرى التلامس دون أن يتراجع الوجه
+ contact(8,.025,nose&&noseTip,nose,.025);
 }
 
 /* ================= جلسة النظارة ================= */
@@ -545,7 +584,8 @@ async function enterXR(){
  session=await navigator.xr.requestSession(xrMode,opts);
  cancelAnimationFrame(flatId);
  await gl.makeXRCompatible();
- session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl)});
+ // الافتراضي يحذف كل ما هو أقرب من 10 سم، فيختفي الوجه قبل أن يلمسه أنفك
+ session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl),depthNear:.02,depthFar:100});
  const space=await session.requestReferenceSpace('local');
  // اختصار السنترة في النظارة نفسها (قرصة مطوّلة / زر Meta) يصل من هنا
  space.addEventListener('reset',()=>recenterSoon(3));
@@ -672,14 +712,15 @@ $('keyc').oninput=e=>{S.keyColor=rgb(e.target.value);S.key=true;save();};
 $('bgc').oninput=e=>{S.bg=rgb(e.target.value);S.passthrough=false;save();};
 $('hands').onchange=e=>{S.showHands=e.target.checked;save();};
 $('touch').onchange=e=>{S.touch=e.target.checked;save();};
+$('nose').onchange=e=>{S.noseTouch=e.target.checked;save();};
 $('cut').onchange=e=>{S.cut=e.target.checked;save();};
-$('fill').onchange=e=>{S.fill=e.target.checked;blurred=-1;save();};
+$('fill').onchange=e=>{S.fillMode=+e.target.value;blurred=-2;save();};
 $('q').onchange=e=>{S.quality=+e.target.value;save();buildGrid();};
 $('q').value=S.quality;
 const seek=$('seek');seek.oninput=()=>seekTo(seek.value*v.duration);
 function sync(){
  for(const[r,ctl]of sliders)if(document.activeElement!==r)r.value=ctl[1]();
- $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('cut').checked=S.cut;$('fill').checked=S.fill;
+ $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
  if(document.activeElement!==$('keyc'))$('keyc').value=hex(S.keyColor);
  if(document.activeElement!==$('bgc'))$('bgc').value=hex(S.bg);
  if(v.duration&&document.activeElement!==seek)seek.value=v.currentTime/v.duration;
