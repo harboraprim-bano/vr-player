@@ -24,6 +24,7 @@ canvas{width:100vw;height:100vh;display:block;touch-action:none}
   <label><span><input type="checkbox" id="key"> شاشة خضراء (إزالة لون)</span><input type="color" id="keyc" value="#00ff00"></label>
   <label>لون الخلفية<input type="color" id="bgc" value="#000000"></label>
   <label><span><input type="checkbox" id="hands"> إظهار اليدين</span><span><input type="checkbox" id="touch"> التفاعل باليد</span></label>
+  <label><span><input type="checkbox" id="cut"> قص الخطوط</span><span><input type="checkbox" id="fill"> الحشو من الإطار</span></label>
   <label>دقة المجسم<select id="q"><option value="256">خفيفة</option><option value="384">متوازنة</option><option value="512">عالية</option></select></label>
  </div>
  <small>في النظارة باليد: صفّق لإظهار الواجهة، وصفّق مرة أخرى لإخفائها. المس الأزرار بسبّابتك، أو أشر من بعيد واقرص.</small>
@@ -37,7 +38,8 @@ const gl=$('c').getContext('webgl2',{xrCompatible:true,antialias:true});
 /* ================= الإعدادات ================= */
 const DEF={scale:1,strength:1,anchorLock:1,bright:1,contrast:1,sat:1,volume:1,
  key:false,keyColor:[0,1,0],tol:.22,soft:.08,spill:.5,bg:[0,0,0],passthrough:false,quality:384,
- showHands:true,touch:true,safe:.4,softness:1,menuPos:null};
+ showHands:true,touch:true,safe:.4,softness:1,menuPos:null,
+ cut:false,cutAmount:.5,fill:false};
 const S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('depthPlayer')||'{}'));}catch{}
 const save=()=>{try{localStorage.setItem('depthPlayer',JSON.stringify(S));}catch{}};
@@ -63,11 +65,12 @@ const CTL={
  soft:prop('نعومة الحواف','soft',.01,.3,.01),
  spill:prop('تنظيف الانعكاس','spill',0,1,.1),
  safe:prop('أقرب مسافة (م)','safe',0,1,.1),
- softness:prop('طراوة اللمس','softness',.2,2,.2)};
+ softness:prop('طراوة اللمس','softness',.2,2,.2),
+ cutAmount:prop('مقدار القص','cutAmount',0,1,.1)};
 const set=(c,x)=>c[2](clamp(x,c[3],c[4]));
 function reset(){yaw0=pitch0=0;move=[0,0,0];
  S.menuPos=null;if(menuOpen)showMenu(true);
- for(const k of['scale','strength','anchorLock','bright','contrast','sat','safe','softness'])S[k]=DEF[k];save();}
+ for(const k of['scale','strength','anchorLock','bright','contrast','sat','safe','softness','cutAmount'])S[k]=DEF[k];save();}
 const toggle=()=>v.paused?v.play():v.pause();
 const seekTo=t=>{if(v.duration)v.currentTime=clamp(t,0,v.duration-.05);};
 const skip=t=>seekTo(v.currentTime+t);
@@ -77,7 +80,7 @@ let files=[],current=0,page=0;
 function load(i){
  current=(i+files.length)%files.length;
  URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(files[current]);v.play();
- ready=true;lastTime=-1;depthPix=null;
+ ready=true;lastTime=-1;depthPix=null;blurred=-2;
 }
 
 /* ================= الرسم ================= */
@@ -88,15 +91,22 @@ function program(vs,fs){
   if(!gl.getShaderParameter(h,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(h));
   gl.attachShader(p,h);}
  gl.linkProgram(p);
+ if(!gl.getProgramParameter(p,gl.LINK_STATUS))console.error(gl.getProgramInfoLog(p));
  const cache={};p.u=n=>n in cache?cache[n]:cache[n]=gl.getUniformLocation(p,n);
  return p;
 }
 const meshProg=program(`#version 300 es
-uniform sampler2D T;uniform mat4 P,V;uniform mat3 M;uniform float strength,scale;uniform vec3 origin,move;uniform int G;out vec2 uv;
+uniform sampler2D T;uniform mat4 P,V;uniform mat3 M;uniform float strength,scale;uniform vec3 origin,move;uniform int G;uniform highp int useCut;out vec2 uv;out float jump;
+float invAt(vec2 p){return textureLod(T,vec2(p.x,.5+(1.-clamp(p.y,.001,.999))*.5),0.).r/.2;}
 uniform vec3 headPos;uniform float safe,touchR[8];uniform vec4 touch[8];
 const float PI=3.14159265;
 void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
- float w=textureLod(T,vec2(uv.x,.5+(1.-clamp(uv.y,.001,.999))*.5),0.).r/.2;
+ float w=invAt(uv);
+ // قفزة العمق حول الرأس: كبيرة على حافة الشخص، وشبه معدومة على السطوح المتصلة
+ jump=0.;
+ if(useCut==1){float e=1.5/float(G);
+  float a=invAt(uv+vec2(e,0)),b=invAt(uv-vec2(e,0)),c=invAt(uv+vec2(0,e)),d=invAt(uv-vec2(0,e));
+  jump=(max(max(a,b),max(c,d))-min(min(a,b),min(c,d)))/max(w,.25);}
  vec2 g=(uv-.5)*PI;vec3 dir=vec3(sin(g.x)*cos(g.y),sin(g.y),-cos(g.x)*cos(g.y));
  vec3 q=dir*scale/max(mix(.7,w,strength),.05);
  // حاجز مطاطي: ما يقترب من الرأس يُدفع على خط النظر ولا يتجاوز المسافة الآمنة
@@ -114,10 +124,12 @@ void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
  bend/=max(total,1e-5);
  gl_Position=P*V*vec4(M*(q+bend+move)+origin,1);}`,
 `#version 300 es
-precision highp float;uniform sampler2D T;in vec2 uv;out vec4 o;
+precision highp float;uniform sampler2D T;in vec2 uv;in float jump;out vec4 o;
+uniform highp int useCut;uniform float cutAmount;
 uniform int useKey;uniform vec3 keyColor;uniform float tol,soft,spill,bright,contrast,sat;
 vec2 chroma(vec3 c){return vec2(dot(c,vec3(-.169,-.331,.5)),dot(c,vec3(.5,-.419,-.081)));}
 void main(){
+ if(useCut==1&&jump>mix(.7,.08,cutAmount))discard;
  vec3 c=texture(T,vec2(uv.x,(1.-clamp(uv.y,.001,.999))*.5)).rgb;float a=1.;
  if(useKey==1){
   vec2 k=chroma(keyColor);
@@ -145,6 +157,50 @@ void main(){gl_Position=P*V*vec4(pos,1);gl_PointSize=clamp(radius*vh*P[1][1]/max
 `#version 300 es
 precision mediump float;uniform vec4 color;out vec4 o;
 void main(){if(length(gl_PointCoord-.5)>.5)discard;o=vec4(color.rgb*color.a,color.a);}`);
+
+// الحشو: نسخة مصغّرة مموهة من الإطار نفسه، تُرسم بعيداً خلف المشهد
+const fullScreen=`#version 300 es
+out vec2 ndc;void main(){ndc=vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.;gl_Position=vec4(ndc,0,1);}`;
+const blurProg=program(fullScreen,`#version 300 es
+precision highp float;uniform sampler2D T;in vec2 ndc;out vec4 o;
+void main(){vec2 p=ndc*.5+.5;vec3 c=vec3(0);
+ for(int i=0;i<6;i++)for(int j=0;j<6;j++){vec2 q=p+(vec2(i,j)-2.5)/160.;
+  c+=texture(T,vec2(q.x,(1.-clamp(q.y,.001,.999))*.5)).rgb;}
+ o=vec4(c/36.,1);}`);
+const backProg=program(fullScreen,`#version 300 es
+precision highp float;uniform sampler2D B;uniform mat4 P,V;uniform mat3 M;uniform float bright;in vec2 ndc;out vec4 o;
+const float PI=3.14159265;
+void main(){
+ // اتجاه النظر لهذا البكسل في إحداثيات المشهد
+ vec3 eye=vec3((ndc.x+P[2][0])/P[0][0],(ndc.y+P[2][1])/P[1][1],-1);
+ vec3 d=normalize(transpose(M)*(transpose(mat3(V))*eye));
+ float gx=atan(d.x,-d.z),gy=asin(clamp(d.y,-1.,1.));
+ if(abs(gx)>PI/2.)discard;
+ vec2 p=vec2(gx,gy)/PI+.5;vec3 c=vec3(0);
+ for(int i=-2;i<=2;i++)for(int j=-2;j<=2;j++)c+=texture(B,p+vec2(i,j)/96.).rgb;
+ o=vec4(c/25.*bright,1);}`);
+const BS=96,blurTex=gl.createTexture(),blurFbo=gl.createFramebuffer();
+gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,blurTex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,BS,BS,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+for(const p of[gl.TEXTURE_MIN_FILTER,gl.TEXTURE_MAG_FILTER])gl.texParameteri(gl.TEXTURE_2D,p,gl.LINEAR);
+for(const p of[gl.TEXTURE_WRAP_S,gl.TEXTURE_WRAP_T])gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE);
+gl.bindFramebuffer(gl.FRAMEBUFFER,blurFbo);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,blurTex,0);
+gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.activeTexture(gl.TEXTURE0);
+let blurred=-1;
+// تُحدَّث مرة لكل إطار فيديو جديد، قبل الرسم على الشاشة
+function prepareFill(){
+ if(!S.fill||S.key||!got||blurred===lastTime)return;blurred=lastTime;
+ gl.bindFramebuffer(gl.FRAMEBUFFER,blurFbo);gl.viewport(0,0,BS,BS);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);
+ gl.useProgram(blurProg);gl.uniform1i(blurProg.u('T'),0);gl.drawArrays(gl.TRIANGLES,0,3);
+ gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+}
+function drawFill(P,V){
+ // مع الشاشة الخضراء تبقى الفراغات للغرفة أو للون الخلفية
+ if(!S.fill||S.key)return;
+ const u=backProg.u;gl.useProgram(backProg);gl.disable(gl.DEPTH_TEST);gl.disable(gl.BLEND);
+ gl.uniform1i(u('B'),2);gl.uniformMatrix4fv(u('P'),false,P);gl.uniformMatrix4fv(u('V'),false,V);
+ gl.uniformMatrix3fv(u('M'),false,rot());gl.uniform1f(u('bright'),S.bright);gl.drawArrays(gl.TRIANGLES,0,3);
+}
 
 const indexBuf=gl.createBuffer();let indexCount=0;
 function buildGrid(){
@@ -180,6 +236,7 @@ function drawMesh(P,V){
  gl.uniform3fv(u('origin'),origin);gl.uniform3fv(u('move'),move);
  gl.uniform3fv(u('headPos'),headLocal);gl.uniform1f(u('safe'),S.safe);gl.uniform4fv(u('touch[0]'),touchData);gl.uniform1fv(u('touchR[0]'),touchRadius);
  for(const k of['strength','scale','tol','soft','spill','bright','contrast','sat'])gl.uniform1f(u(k),S[k]);
+ gl.uniform1i(u('useCut'),S.cut?1:0);gl.uniform1f(u('cutAmount'),S.cutAmount);
  gl.uniform1i(u('useKey'),S.key?1:0);gl.uniform3fv(u('keyColor'),S.keyColor);
  gl.drawElements(gl.TRIANGLES,indexCount,gl.UNSIGNED_INT,0);
 }
@@ -196,13 +253,13 @@ let flatId=0;
 function flat(){
  if(session)return;flatId=requestAnimationFrame(flat);if(!ready)return;upload();if(!got)return;
  if(c.width!==c.clientWidth||c.height!==c.clientHeight){c.width=c.clientWidth;c.height=c.clientHeight;}
- gl.viewport(0,0,c.width,c.height);clearScreen(false);
+ prepareFill();gl.viewport(0,0,c.width,c.height);clearScreen(false);
  const f=1.2,a=c.width/c.height,n=.05,far=100;
  const P=[f/a,0,0,0,0,f,0,0,0,0,(far+n)/(n-far),-1,0,0,2*far*n/(n-far),0];
  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
  const R=[cy,sy*sp,-sy*cp,0,0,cp,sp,0,sy,-cy*sp,cy*cp,0];
  const t=[0,1,2].map(i=>-(R[i]*cam[0]+R[4+i]*cam[1]+R[8+i]*cam[2]));
- drawMesh(P,[...R,...t,1]);
+ drawFill(P,[...R,...t,1]);drawMesh(P,[...R,...t,1]);
 }
 
 /* ================= واجهة النظارة ================= */
@@ -237,6 +294,7 @@ const ICONS={
  reset:'M5 12a7 7 0 107-7H8M11 2L8 5l3 3',speed:'M3 18a9 9 0 1118 0M12 18l5-7',
  camera:'M3 8h4l2-3h6l2 3h4v11H3zM12 10a3.5 3.5 0 100 7 3.5 3.5 0 000-7z',
  move:'M12 2v20M2 12h20M9 5l3-3 3 3M9 19l3 3 3-3M5 9l-3 3 3 3M19 9l3 3-3 3',
+ cut:'M6 4a3 3 0 100 6 3 3 0 000-6zM6 14a3 3 0 100 6 3 3 0 000-6zM8.5 8.5L21 19M8.5 15.5L21 5',
  eye:'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM12 9a3 3 0 100 6 3 3 0 000-6z'};
 function icon(name,cx,cy,size){
  g2.save();g2.translate(cx-size/2,cy-size/2);g2.scale(size/24,size/24);
@@ -271,9 +329,12 @@ function layout(){
   items.push({x:24,y:665,w:976,h:80,text:'لإضافة فيديوهات أخرى: اخرج واخترها معاً من الصفحة'});
  }else if(tab===1){
   [CTL.zoom,CTL.dist,CTL.height,CTL.side,CTL.depth,CTL.para,CTL.tilt,CTL.turn,CTL.bright,CTL.contrast,CTL.sat]
-   .forEach((ctl,i)=>stepper(24+(i%2)*496,120+(i>>1)*104,480,90,ctl));
-  btn(520,640,232,90,'سنترة',()=>recenterSoon(1),{icon:'target'});
-  btn(768,640,232,90,'إعادة ضبط',reset,{icon:'reset'});
+   .forEach((ctl,i)=>stepper(24+(i%2)*496,112+(i>>1)*92,480,82,ctl));
+  btn(520,572,232,82,'سنترة',()=>recenterSoon(1),{icon:'target'});
+  btn(768,572,232,82,'إعادة ضبط',reset,{icon:'reset'});
+  btn(24,664,236,92,'قص الخطوط',()=>{S.cut=!S.cut;save();},{on:S.cut,icon:'cut'});
+  stepper(272,664,480,92,CTL.cutAmount);
+  btn(764,664,236,92,'الحشو',()=>{S.fill=!S.fill;blurred=-1;save();},{on:S.fill,icon:'image'});
  }else if(tab===3){
   const flip=(y,name,k,ic)=>btn(152,y,720,100,name+(S[k]?': تعمل':': متوقفة'),()=>{S[k]=!S[k];save();},{on:S[k],icon:ic});
   flip(140,'إظهار اليدين','showHands','eye');flip(265,'التفاعل باليد','touch','hand');
@@ -578,14 +639,15 @@ async function enterXR(){
    }
   }else lastSig='';
 
+  if(ready)upload();
+  prepareFill();
   const layer=session.renderState.baseLayer;
   gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);
   clearScreen(xrMode==='immersive-ar'&&S.passthrough);
-  if(ready)upload();
   for(const view of pose.views){
    const p=layer.getViewport(view);gl.viewport(p.x,p.y,p.width,p.height);
    const P=view.projectionMatrix,V=view.transform.inverse.matrix;
-   if(got)drawMesh(P,V);
+   if(got){drawFill(P,V);drawMesh(P,V);}
    drawOverlay(P,V,p.height,cursors);
   }
  };
@@ -610,12 +672,14 @@ $('keyc').oninput=e=>{S.keyColor=rgb(e.target.value);S.key=true;save();};
 $('bgc').oninput=e=>{S.bg=rgb(e.target.value);S.passthrough=false;save();};
 $('hands').onchange=e=>{S.showHands=e.target.checked;save();};
 $('touch').onchange=e=>{S.touch=e.target.checked;save();};
+$('cut').onchange=e=>{S.cut=e.target.checked;save();};
+$('fill').onchange=e=>{S.fill=e.target.checked;blurred=-1;save();};
 $('q').onchange=e=>{S.quality=+e.target.value;save();buildGrid();};
 $('q').value=S.quality;
 const seek=$('seek');seek.oninput=()=>seekTo(seek.value*v.duration);
 function sync(){
  for(const[r,ctl]of sliders)if(document.activeElement!==r)r.value=ctl[1]();
- $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;
+ $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('cut').checked=S.cut;$('fill').checked=S.fill;
  if(document.activeElement!==$('keyc'))$('keyc').value=hex(S.keyColor);
  if(document.activeElement!==$('bgc'))$('bgc').value=hex(S.bg);
  if(v.duration&&document.activeElement!==seek)seek.value=v.currentTime/v.duration;
