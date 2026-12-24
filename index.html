@@ -26,8 +26,6 @@ canvas{width:100vw;height:100vh;display:block;touch-action:none}
   <fieldset data-g="image"><legend>الصورة</legend>
    <label><span><input type="checkbox" id="cut"> قص الخطوط</span></label>
    <label>الحشو<select id="fill"><option value="0">بلا</option><option value="1">من الإطار</option><option value="2">لون الخلفية</option></select></label>
-   <label>الحدة في النظارة<select id="sharp"><option value="0">عادية</option><option value="1">عالية</option><option value="2">قصوى</option></select></label>
-   <label><span><input type="checkbox" id="spatial"> صوت مكاني (في النظارة)</span></label>
    <label>دقة المجسم<select id="q"><option value="256">خفيفة</option><option value="384">متوازنة</option><option value="512">عالية</option></select></label></fieldset>
   <fieldset data-g="green"><legend>الشاشة الخضراء</legend>
    <label><span><input type="checkbox" id="key"> تشغيل</span><input type="color" id="keyc" value="#00ff00"></label>
@@ -50,7 +48,7 @@ const gl=$('c').getContext('webgl2',{xrCompatible:true,antialias:true});
 const DEF={scale:1,strength:1,anchorLock:1,bright:1,contrast:1,sat:1,volume:1,
  key:false,keyColor:[0,1,0],tol:.22,soft:.08,spill:.5,bg:[0,0,0],passthrough:false,quality:384,
  showHands:true,touch:true,pushDist:0,noseTouch:true,softness:1,menuPos:null,
- cut:false,cutAmount:.5,fillMode:0,grabScene:false,doubleClap:false,sharp:0,spatial:false};
+ cut:false,cutAmount:.5,fillMode:0,grabScene:false,doubleClap:false};
 const S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('depthPlayer')||'{}'));}catch{}
 const save=()=>{try{localStorage.setItem('depthPlayer',JSON.stringify(S));}catch{}};
@@ -112,8 +110,8 @@ function program(vs,fs){
  return p;
 }
 const meshProg=program(`#version 300 es
-uniform sampler2D T;uniform mat4 P,V;uniform mat3 M;uniform float strength,scale;uniform vec3 origin,move;uniform int G;uniform highp int useCut;uniform vec2 cs,ds;out vec2 uv,uvR;out float jump;
-float invAt(vec2 p){return textureLod(T,vec2(clamp(p.x,.001,.999)*ds.x,cs.y+(1.-clamp(p.y,.001,.999))*ds.y),0.).r/.2;}
+uniform sampler2D T;uniform mat4 P,V;uniform mat3 M;uniform float strength,scale;uniform vec3 origin,move;uniform int G;uniform highp int useCut;out vec2 uv;out float jump;
+float invAt(vec2 p){return textureLod(T,vec2(p.x,.5+(1.-clamp(p.y,.001,.999))*.5),0.).r/.2;}
 uniform vec3 headPos;uniform float safe,touchR[9];uniform vec4 touch[9];
 const float PI=3.14159265;
 void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
@@ -125,9 +123,6 @@ void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
   jump=(max(max(a,b),max(c,d))-min(min(a,b),min(c,d)))/max(w,.25);}
  vec2 g=(uv-.5)*PI;vec3 dir=vec3(sin(g.x)*cos(g.y),sin(g.y),-cos(g.x)*cos(g.y));
  vec3 q=dir*scale/max(mix(.7,w,strength),.05);
- // أين تظهر هذه النقطة نفسها في صورة الكاميرا اليمنى (على بعد 6.5 سم)
- vec3 rd=normalize(dir/max(w,.05)-vec3(.065,0,0));
- uvR=vec2(atan(rd.x,-rd.z),asin(clamp(rd.y,-1.,1.)))/PI+.5;
  // حاجز مطاطي: ما يقترب من الرأس يُدفع على خط النظر ولا يتجاوز المسافة الآمنة
  vec3 away=q-headPos;float hd=length(away);
  if(hd<2.*safe)q=headPos+away/max(hd,1e-4)*(safe+hd*hd/(4.*safe));
@@ -143,18 +138,13 @@ void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
  bend/=max(total,1e-5);
  gl_Position=P*V*vec4(M*(q+bend+move)+origin,1);}`,
 `#version 300 es
-precision highp float;uniform sampler2D T;in vec2 uv,uvR;in float jump;out vec4 o;uniform vec2 cs;uniform int rightEye;
+precision highp float;uniform sampler2D T;in vec2 uv;in float jump;out vec4 o;
 uniform highp int useCut;uniform float cutAmount;
 uniform int useKey;uniform vec3 keyColor;uniform float tol,soft,spill,bright,contrast,sat;
 vec2 chroma(vec3 c){return vec2(dot(c,vec3(-.169,-.331,.5)),dot(c,vec3(.5,-.419,-.081)));}
 void main(){
  if(useCut==1&&jump>mix(.7,.08,cutAmount))discard;
- vec3 c=texture(T,vec2(clamp(uv.x,.001,.999)*cs.x,(1.-clamp(uv.y,.001,.999))*cs.y)).rgb;float a=1.;
- if(rightEye==1){
-  vec3 r=texture(T,vec2((1.+clamp(uvR.x,.001,.999))*cs.x,(1.-clamp(uvR.y,.001,.999))*cs.y)).rgb;
-  // اختلاف كبير يعني نقطة لا تراها الكاميرا اليمنى (خلف حافة)، فتبقى صورة اليسرى
-  c=mix(r,c,smoothstep(.3,.55,distance(r,c)));
- }
+ vec3 c=texture(T,vec2(uv.x,(1.-clamp(uv.y,.001,.999))*.5)).rgb;float a=1.;
  if(useKey==1){
   vec2 k=chroma(keyColor);
   // الألوان المشبعة تقارن بدرجة اللون فقط، والأبيض والأسود والرمادي باللون كاملاً
@@ -186,19 +176,19 @@ void main(){if(length(gl_PointCoord-.5)>.5)discard;o=vec4(color.rgb*color.a,colo
 const fullScreen=`#version 300 es
 out vec2 ndc;void main(){ndc=vec2((gl_VertexID<<1)&2,gl_VertexID&2)*2.-1.;gl_Position=vec4(ndc,0,1);}`;
 const blurProg=program(fullScreen,`#version 300 es
-precision highp float;uniform sampler2D T;uniform vec2 cs;in vec2 ndc;out vec4 o;
+precision highp float;uniform sampler2D T;in vec2 ndc;out vec4 o;
 void main(){vec2 p=ndc*.5+.5;vec3 c=vec3(0);
  for(int i=0;i<6;i++)for(int j=0;j<6;j++){vec2 q=p+(vec2(i,j)-2.5)/160.;
-  c+=texture(T,vec2(clamp(q.x,.001,.999)*cs.x,(1.-clamp(q.y,.001,.999))*cs.y)).rgb;}
+  c+=texture(T,vec2(q.x,(1.-clamp(q.y,.001,.999))*.5)).rgb;}
  o=vec4(c/36.,1);}`);
 // حشو الخلفية: يبدأ من صورة صغيرة (اللون + العمق) ثم ينشر ألوان الأبعد فوق كل ما هو أقرب منه
 const seedProg=program(fullScreen,`#version 300 es
-precision highp float;uniform sampler2D T;uniform vec2 cs,ds;in vec2 ndc;out vec4 o;
-void main(){vec2 p=ndc*.5+.5;float y=1.-clamp(p.y,.001,.999),x=clamp(p.x,.001,.999);
- float d=texture(T,vec2(x*ds.x,cs.y+y*ds.y)).r;
+precision highp float;uniform sampler2D T;in vec2 ndc;out vec4 o;
+void main(){vec2 p=ndc*.5+.5;float y=(1.-clamp(p.y,.001,.999))*.5;
+ float d=texture(T,vec2(p.x,y+.5)).r;
  // حافتا الصورة يضع لهما المحوّل عمقاً ثابتاً، فلا تُعطى أولوية على الخلفية الحقيقية
  if(abs(p.x-.5)>.4)d+=.04;
- o=vec4(texture(T,vec2(x*cs.x,y*cs.y)).rgb,d);}`);
+ o=vec4(texture(T,vec2(p.x,y)).rgb,d);}`);
 const spreadProg=program(fullScreen,`#version 300 es
 precision highp float;uniform sampler2D B;uniform float stp;in vec2 ndc;out vec4 o;
 void main(){vec2 p=ndc*.5+.5;vec4 s[9];float far=1.;
@@ -239,9 +229,9 @@ function prepareFill(){
  if(!S.fillMode||!got||blurred===lastTime)return;blurred=lastTime;
  gl.viewport(0,0,BS,BS);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);
  const pass=(prog,to)=>{gl.bindFramebuffer(gl.FRAMEBUFFER,targets[to].fbo);gl.useProgram(prog);gl.drawArrays(gl.TRIANGLES,0,3);fillTex=targets[to].tex;};
- if(S.fillMode===1){gl.useProgram(blurProg);setLayout(blurProg);gl.uniform1i(blurProg.u('T'),0);pass(blurProg,0);}
+ if(S.fillMode===1){gl.useProgram(blurProg);gl.uniform1i(blurProg.u('T'),0);pass(blurProg,0);}
  else{
-  gl.useProgram(seedProg);setLayout(seedProg);gl.uniform1i(seedProg.u('T'),0);pass(seedProg,0);
+  gl.useProgram(seedProg);gl.uniform1i(seedProg.u('T'),0);pass(seedProg,0);
   gl.useProgram(spreadProg);gl.uniform1i(spreadProg.u('B'),2);
   // خطوات تتناقص لتصل ألوان الخلفية إلى وسط أي فراغ كبير
   [32,16,8,4,2,1].forEach((step,i)=>{
@@ -275,21 +265,9 @@ function texture(unit){
 }
 texture(1);texture(0);buildGrid();
 let got=false,lastTime=-1;
-// ملف العينين: [اليسرى | اليمنى] في الأعلى، والعمق بنصف الحجم أسفل اليسار
-const isStereo=()=>v.videoWidth>v.videoHeight;
-function setLayout(p){
- const two=isStereo();
- gl.uniform2f(p.u('cs'),two?.5:1,two?2/3:.5);gl.uniform2f(p.u('ds'),two?.25:1,two?1/3:.5);
-}
-// نرفع الإطار إلى كرت الشاشة عند وصول إطار جديد فقط، إن كان المتصفح يبلغنا بذلك
-let fresh=true,frameAt=-1e9;
-const onFrame=()=>{fresh=true;frameAt=performance.now();v.requestVideoFrameCallback(onFrame);};
-v.requestVideoFrameCallback?.(onFrame);
 // أعلى الملف (الصورة) عند t=0 وأسفله (العمق) عند t=1
 function upload(){
  if(v.readyState<2||v.currentTime===lastTime)return;
- if(got&&!fresh&&performance.now()-frameAt<250)return;
- fresh=false;
  gl.activeTexture(gl.TEXTURE0);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,v);
  lastTime=v.currentTime;got=true;
 }
@@ -299,10 +277,9 @@ function clearScreen(see){
  const b=S.bg;gl.clearColor(see?0:b[0],see?0:b[1],see?0:b[2],see?0:1);
  gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
 }
-function drawMesh(P,V,right){
+function drawMesh(P,V){
  const p=meshProg,u=p.u;gl.useProgram(p);gl.enable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
  gl.uniform1i(u('T'),0);gl.uniform1i(u('G'),S.quality);
- setLayout(p);gl.uniform1i(u('rightEye'),right&&isStereo()?1:0);
  gl.uniformMatrix4fv(u('P'),false,P);gl.uniformMatrix4fv(u('V'),false,V);gl.uniformMatrix3fv(u('M'),false,rot());
  gl.uniform3fv(u('origin'),origin);gl.uniform3fv(u('move'),move);
  gl.uniform3fv(u('headPos'),headLocal);gl.uniform1f(u('safe'),S.pushDist);gl.uniform4fv(u('touch[0]'),touchData);gl.uniform1fv(u('touchR[0]'),touchRadius);
@@ -434,8 +411,6 @@ function layout(){
   btn(24,690,320,70,S.grabScene?'سحب باليد: يعمل':'سحب باليد: متوقف',()=>{S.grabScene=!S.grabScene;save();},{on:S.grabScene,icon:'hand',size:28});
  }else if(tab===5){
   rows(126,GROUPS.image);
-  btn(520,642,480,82,'الحدة: '+SHARP_NAMES[S.sharp],()=>{S.sharp=(S.sharp+1)%3;save();if(session)setLayer();},{on:S.sharp>0,icon:'eye',size:30});
-  toggleBtn(24,642,480,'صوت مكاني','spatial','playF',routeSound);
   toggleBtn(520,548,480,'قص الخطوط','cut','cut');
   btn(24,548,480,82,['الحشو: بلا','الحشو: من الإطار','الحشو: لون الخلفية'][S.fillMode],()=>{S.fillMode=(S.fillMode+1)%3;blurred=-2;save();},{on:S.fillMode>0,icon:'image',size:30});
  }else if(tab===3){
@@ -481,7 +456,7 @@ function paint(hover){
    g2.fillStyle='#3a3c49';g2.fillRect(b.x,y-12,b.w,24);g2.fillStyle='#2f6fe0';g2.fillRect(b.x,y-12,b.w*f,24);
    g2.fillStyle='#fff';g2.beginPath();g2.arc(b.x+b.w*f,y,28,0,7);g2.fill();
   }
-  if(b.video&&v.readyState>=2)g2.drawImage(v,0,0,v.videoWidth/(isStereo()?2:1),v.videoHeight*(isStereo()?2/3:.5),b.x,b.y,b.w,b.h);
+  if(b.video&&v.readyState>=2)g2.drawImage(v,0,0,v.videoWidth,v.videoHeight/2,b.x,b.y,b.w,b.h);
   const t=b.label||b.text,mid=b.x+b.w/2,cy=b.y+b.h/2;
   if(b.icon&&!t)icon(b.icon,mid,cy,b.h*.5);
   else if(b.icon&&b.stack){icon(b.icon,mid,cy-18,36);label(t,mid,cy+24,b.w-10);}
@@ -676,8 +651,7 @@ function updateTouch(dt,now){
  headLocal=toScene(head.p);
  const active=S.touch&&!quad&&got&&!grabbed.length,nose=S.noseTouch&&!quad&&got;
  if((nose||active&&Object.keys(hands).length)&&now-depthAt>80&&v.readyState>=2){
-  if(isStereo())d2.drawImage(v,0,v.videoHeight*2/3,v.videoWidth/4,v.videoHeight/3,0,0,128,128);
-  else d2.drawImage(v,0,v.videoHeight/2,v.videoWidth,v.videoHeight/2,0,0,128,128);
+  d2.drawImage(v,0,v.videoHeight/2,v.videoWidth,v.videoHeight/2,0,0,128,128);
   depthPix=d2.getImageData(0,0,128,128).data;depthAt=now;
  }
  // طرف الأنف: أمام العينين وتحتهما بنحو 3 سم
@@ -700,43 +674,14 @@ function updateTouch(dt,now){
  contact(8,.025,nose&&noseTip,nose,.025);
 }
 
-/* ================= الحدة والصوت ================= */
-const SHARP=[1,1.25,1.5],SHARP_NAMES=['عادية','عالية','قصوى'];
-function setLayer(){
- const layer=new XRWebGLLayer(session,gl,{framebufferScaleFactor:SHARP[S.sharp]});
- // التظليل المخفّف على الأطراف يُطفأ عند طلب الحدة
- if(S.sharp&&'fixedFoveation'in layer)layer.fixedFoveation=0;
- // الافتراضي يحذف كل ما هو أقرب من 10 سم، فيختفي الوجه قبل أن يلمسه أنفك
- session.updateRenderState({baseLayer:layer,depthNear:.02,depthFar:1000});
-}
-let audio=null;
-function routeSound(){
- if(!audio){
-  if(!S.spatial||!window.AudioContext)return;
-  const ctx=new AudioContext(),source=ctx.createMediaElementSource(v);
-  audio={ctx,source,panner:new PannerNode(ctx,{panningModel:'HRTF',distanceModel:'inverse',refDistance:1.5,rolloffFactor:.6})};
-  audio.panner.connect(ctx.destination);
- }
- audio.source.disconnect();
- audio.source.connect(S.spatial&&session?audio.panner:audio.ctx.destination);
- audio.ctx.resume();
-}
-// مصدر الصوت أمام المشهد، والأذنان مكان رأسك
-function placeSound(m){
- if(!audio||!S.spatial)return;
- const R=rot(),q=[move[0],move[1],move[2]-1.5*S.scale],at=[0,1,2].map(i=>origin[i]+R[i]*q[0]+R[3+i]*q[1]+R[6+i]*q[2]);
- const n=audio.panner,l=audio.ctx.listener,put=(o,name,a)=>['X','Y','Z'].forEach((k,i)=>o[name+k].value=a[i]);
- put(n,'position',at);
- if(l.positionX){put(l,'position',[m[12],m[13],m[14]]);put(l,'forward',[-m[8],-m[9],-m[10]]);put(l,'up',[m[4],m[5],m[6]]);}
-}
-
 /* ================= جلسة النظارة ================= */
 async function enterXR(){
  const opts={requiredFeatures:['local'],optionalFeatures:['hand-tracking']};
  session=await navigator.xr.requestSession(xrMode,opts);
  cancelAnimationFrame(flatId);
  await gl.makeXRCompatible();
- setLayer();routeSound();
+ // الافتراضي يحذف كل ما هو أقرب من 10 سم، فيختفي الوجه قبل أن يلمسه أنفك
+ session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl),depthNear:.02,depthFar:1000});
  const space=await session.requestReferenceSpace('local');
  // اختصار السنترة في النظارة نفسها (قرصة مطوّلة / زر Meta) يصل من هنا
  space.addEventListener('reset',()=>recenterSoon(3));
@@ -746,7 +691,7 @@ async function enterXR(){
  const selects=[],was={},held=new Set(),rayState=new Map();
  session.addEventListener('selectstart',e=>{selects.push(e.inputSource);held.add(e.inputSource);});
  session.addEventListener('selectend',e=>{held.delete(e.inputSource);if(grab?.source===e.inputSource)endGrab();});
- session.addEventListener('end',()=>{session=null;origin=[0,0,0];move=[0,0,0];yaw0=pitch0=0;menuOpen=false;quad=null;grab=null;grabbed=[];lastTime=-1;routeSound();flat();});
+ session.addEventListener('end',()=>{session=null;origin=[0,0,0];move=[0,0,0];yaw0=pitch0=0;menuOpen=false;quad=null;grab=null;grabbed=[];lastTime=-1;flat();});
  const loop=(time,frame)=>{
   if(!session)return;
   session.requestAnimationFrame(loop);
@@ -840,7 +785,7 @@ async function enterXR(){
    }
   }
   selects.length=0;
-  updateTouch(dt,now);placeSound(m);
+  updateTouch(dt,now);
 
   if(quad){
    const sig=[...hover].join()+tab+!!grab;
@@ -858,7 +803,7 @@ async function enterXR(){
   for(const view of pose.views){
    const p=layer.getViewport(view);gl.viewport(p.x,p.y,p.width,p.height);
    const P=view.projectionMatrix,V=view.transform.inverse.matrix;
-   if(got){drawFill(P,V);drawMesh(P,V,view.eye==='right');}
+   if(got){drawFill(P,V);drawMesh(P,V);}
    drawOverlay(P,V,p.height,cursors);
   }
  };
@@ -887,8 +832,6 @@ $('touch').onchange=e=>{S.touch=e.target.checked;save();};
 $('nose').onchange=e=>{S.noseTouch=e.target.checked;save();};
 $('grabScene').onchange=e=>{S.grabScene=e.target.checked;save();};
 $('dclap').onchange=e=>{S.doubleClap=e.target.checked;save();};
-$('sharp').onchange=e=>{S.sharp=+e.target.value;save();if(session)setLayer();};
-$('spatial').onchange=e=>{S.spatial=e.target.checked;save();routeSound();};
 $('cut').onchange=e=>{S.cut=e.target.checked;save();};
 $('fill').onchange=e=>{S.fillMode=+e.target.value;blurred=-2;save();};
 $('q').onchange=e=>{S.quality=+e.target.value;save();buildGrid();};
@@ -896,7 +839,7 @@ $('q').value=S.quality;
 const seek=$('seek');seek.oninput=()=>seekTo(seek.value*v.duration);
 function sync(){
  for(const[r,ctl,t]of sliders){t.textContent=ctl[0]+': '+ctl[1]().toFixed(ctl[7]);if(document.activeElement!==r)r.value=ctl[1]();}
- $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('spatial').checked=S.spatial;if(document.activeElement!==$('sharp'))$('sharp').value=S.sharp;$('grabScene').checked=S.grabScene;$('dclap').checked=S.doubleClap;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
+ $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('grabScene').checked=S.grabScene;$('dclap').checked=S.doubleClap;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
  if(document.activeElement!==$('keyc'))$('keyc').value=hex(S.keyColor);
  if(document.activeElement!==$('bgc'))$('bgc').value=hex(S.bg);
  if(v.duration&&document.activeElement!==seek)seek.value=v.currentTime/v.duration;
