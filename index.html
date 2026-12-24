@@ -7,9 +7,10 @@
 body{margin:0;background:#000;color:#eee;font:15px system-ui}
 #ui{position:fixed;top:0;right:0;left:0;padding:10px;background:#000c;max-height:70vh;overflow:auto;z-index:1}
 button,select{font:inherit;padding:7px 14px}
-#panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin:8px 0}
+#panel{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin:8px 0;align-items:start}
+fieldset{border:1px solid #444;margin:0;min-width:0}
 #panel[hidden]{display:none}
-#panel label{display:flex;flex-direction:column}
+#panel label{display:flex;flex-direction:column;margin-bottom:6px}
 canvas{width:100vw;height:100vh;display:block;touch-action:none}
 </style>
 <div id="ui">
@@ -20,14 +21,22 @@ canvas{width:100vw;height:100vh;display:block;touch-action:none}
  <button id="rc">🎯 سنترة</button> <button id="rs">↺ إعادة ضبط</button>
  <button id="hide">👁 إخفاء اللوحة</button>
  <div id="panel">
-  <label>موضع الفيديو<input type="range" id="seek" min="0" max="1" step=".001" value="0"></label>
-  <label><span><input type="checkbox" id="key"> شاشة خضراء (إزالة لون)</span><input type="color" id="keyc" value="#00ff00"></label>
-  <label>لون الخلفية<input type="color" id="bgc" value="#000000"></label>
-  <label><span><input type="checkbox" id="hands"> إظهار اليدين</span><span><input type="checkbox" id="touch"> التفاعل باليد</span><span><input type="checkbox" id="nose"> تلامس الأنف</span></label>
-  <label><span><input type="checkbox" id="cut"> قص الخطوط</span><span>الحشو <select id="fill"><option value="0">بلا</option><option value="1">من الإطار</option><option value="2">لون الخلفية</option></select></span></label>
-  <label>دقة المجسم<select id="q"><option value="256">خفيفة</option><option value="384">متوازنة</option><option value="512">عالية</option></select></label>
+  <fieldset data-g="sound"><legend>التشغيل</legend><label>موضع الفيديو<input type="range" id="seek" min="0" max="1" step=".001" value="0"></label></fieldset>
+  <fieldset data-g="place"><legend>المشهد</legend><label><span><input type="checkbox" id="grabScene"> سحب المشهد باليد (في النظارة)</span></label></fieldset>
+  <fieldset data-g="image"><legend>الصورة</legend>
+   <label><span><input type="checkbox" id="cut"> قص الخطوط</span></label>
+   <label>الحشو<select id="fill"><option value="0">بلا</option><option value="1">من الإطار</option><option value="2">لون الخلفية</option></select></label>
+   <label>دقة المجسم<select id="q"><option value="256">خفيفة</option><option value="384">متوازنة</option><option value="512">عالية</option></select></label></fieldset>
+  <fieldset data-g="green"><legend>الشاشة الخضراء</legend>
+   <label><span><input type="checkbox" id="key"> تشغيل</span><input type="color" id="keyc" value="#00ff00"></label>
+   <label>لون الخلفية<input type="color" id="bgc" value="#000000"></label></fieldset>
+  <fieldset data-g="hands"><legend>اليدان</legend>
+   <label><span><input type="checkbox" id="hands"> إظهار اليدين</span></label>
+   <label><span><input type="checkbox" id="touch"> التفاعل باليد</span></label>
+   <label><span><input type="checkbox" id="nose"> تلامس الأنف</span></label>
+   <label><span><input type="checkbox" id="dclap"> تصفيقتان لإظهار القائمة</span></label></fieldset>
  </div>
- <small>في النظارة باليد: صفّق لإظهار الواجهة، وصفّق مرة أخرى لإخفائها. المس الأزرار بسبّابتك، أو أشر من بعيد واقرص.</small>
+ <small>في المتصفح: الأسهم للحركة، وPageUp وPageDown للأعلى والأسفل، وShift مع الأسهم للدوران. في النظارة باليد: صفّق لإظهار الواجهة، وصفّق مرة أخرى لإخفائها. المس الأزرار بسبّابتك، أو أشر من بعيد واقرص.</small>
 </div>
 <canvas id="c"></canvas>
 <script>
@@ -39,7 +48,7 @@ const gl=$('c').getContext('webgl2',{xrCompatible:true,antialias:true});
 const DEF={scale:1,strength:1,anchorLock:1,bright:1,contrast:1,sat:1,volume:1,
  key:false,keyColor:[0,1,0],tol:.22,soft:.08,spill:.5,bg:[0,0,0],passthrough:false,quality:384,
  showHands:true,touch:true,pushDist:0,noseTouch:true,softness:1,menuPos:null,
- cut:false,cutAmount:.5,fillMode:0};
+ cut:false,cutAmount:.5,fillMode:0,grabScene:false,doubleClap:false};
 const S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('depthPlayer')||'{}'));}catch{}
 const save=()=>{try{localStorage.setItem('depthPlayer',JSON.stringify(S));}catch{}};
@@ -47,27 +56,32 @@ const save=()=>{try{localStorage.setItem('depthPlayer',JSON.stringify(S));}catch
 let yaw0=0,pitch0=0,move=[0,0,0],origin=[0,0,0],ready=false;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 // [الاسم، قراءة، كتابة، أدنى، أعلى، خطوة] — نفس القائمة للحاسوب وللنظارة
-const prop=(name,k,lo,hi,step)=>[name,()=>S[k],x=>{S[k]=x;save();},lo,hi,step];
+const prop=(name,k,lo,hi,digits=2)=>[name,()=>S[k],x=>{S[k]=x;save();},lo,hi,digits?.01:1,DEF[k],digits];
+const pos=(name,get,put,lo,hi)=>[name,get,put,lo,hi,.01,0,2];
+const deg=(name,get,put,lim)=>[name,()=>get()*180/Math.PI,x=>put(x*Math.PI/180),-lim,lim,1,0,0];
 const CTL={
- zoom:prop('التكبير','scale',.4,2.5,.1),
- dist:['البُعد',()=>-move[2],x=>move[2]=-x,-2,2,.1],
- height:['الارتفاع',()=>move[1],x=>move[1]=x,-2,2,.1],
- side:['يمين / يسار',()=>move[0],x=>move[0]=x,-2,2,.1],
- tilt:['الإمالة',()=>pitch0,x=>pitch0=x,-1.6,1.6,.1],
- turn:['التدوير',()=>yaw0,x=>yaw0=x,-3.2,3.2,.1],
- depth:prop('قوة العمق','strength',0,1.5,.1),
- para:prop('ثبات المشهد بالمكان','anchorLock',0,1,.1),
- bright:prop('السطوع','bright',.5,1.8,.1),
- contrast:prop('التباين','contrast',.5,1.8,.1),
- sat:prop('التشبع','sat',0,2,.1),
- vol:['الصوت',()=>S.volume,x=>{S.volume=x;v.volume=x;save();},0,1,.1],
- tol:prop('حساسية اللون','tol',.02,.7,.02),
- soft:prop('نعومة الحواف','soft',.01,.3,.01),
- spill:prop('تنظيف الانعكاس','spill',0,1,.1),
- safe:prop('دفع الرأس (م)','pushDist',0,1,.1),
- softness:prop('طراوة اللمس','softness',.2,2,.2),
- cutAmount:prop('مقدار القص','cutAmount',0,1,.1)};
-const set=(c,x)=>c[2](clamp(x,c[3],c[4]));
+ zoom:prop('التكبير','scale',.1,6),
+ dist:pos('البُعد',()=>-move[2],x=>move[2]=-x,-6,6),
+ height:pos('الارتفاع',()=>move[1],x=>move[1]=x,-4,4),
+ side:pos('يمين / يسار',()=>move[0],x=>move[0]=x,-4,4),
+ tilt:deg('الإمالة °',()=>pitch0,x=>pitch0=x,180),
+ turn:deg('التدوير °',()=>yaw0,x=>yaw0=x,180),
+ para:prop('الثبات بالمكان','anchorLock',0,1),
+ depth:prop('قوة العمق','strength',0,3),
+ bright:prop('السطوع','bright',.1,3),
+ contrast:prop('التباين','contrast',.1,3),
+ sat:prop('التشبع','sat',0,4),
+ cutAmount:prop('مقدار القص','cutAmount',0,1),
+ vol:['الصوت',()=>S.volume,x=>{S.volume=x;v.volume=x;save();},0,1,.01,1,2],
+ tol:prop('حساسية اللون','tol',0,1.5),
+ soft:prop('نعومة الحواف','soft',.001,1),
+ spill:prop('تنظيف الانعكاس','spill',0,1),
+ safe:prop('دفع الرأس (م)','pushDist',0,3),
+ softness:prop('طراوة اللمس','softness',0,5)};
+// نفس المجموعات ونفس الترتيب في الصفحة وفي النظارة
+const GROUPS={place:['zoom','dist','height','side','tilt','turn','para'],image:['depth','bright','contrast','sat','cutAmount'],
+ green:['tol','soft','spill'],hands:['softness','safe'],sound:['vol']};
+const set=(c,x)=>c[2](clamp(Math.round(x/c[5])*c[5],c[3],c[4]));
 function reset(){yaw0=pitch0=0;move=[0,0,0];
  S.menuPos=null;if(menuOpen)showMenu(true);
  for(const k of['scale','strength','anchorLock','bright','contrast','sat','pushDist','softness','cutAmount'])S[k]=DEF[k];save();}
@@ -283,12 +297,32 @@ onpointermove=e=>{if(!drag)return;const dx=e.clientX-drag[0],dy=e.clientY-drag[1
  if(drag[2]){cam[0]-=dx*.002;cam[1]+=dy*.002;}else{yaw+=dx*.003;pitch+=dy*.003;}
  drag=[e.clientX,e.clientY,e.shiftKey];};
 c.onwheel=e=>cam[2]+=e.deltaY*.001;
-let flatId=0;
+let flatId=0,flatTime=0;
+const keys=new Set(),NAV=['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','PageUp','PageDown'];
+let turning=false;
+addEventListener('keydown',e=>{
+ turning=e.shiftKey;
+ // داخل خانة أو شريط تبقى الأسهم له
+ if(session||!NAV.includes(e.key)||/INPUT|SELECT/.test(document.activeElement?.tagName))return;
+ keys.add(e.key);e.preventDefault();});
+addEventListener('keyup',e=>{turning=e.shiftKey;keys.delete(e.key);});
+addEventListener('blur',()=>keys.clear());
+c.addEventListener('pointerdown',()=>document.activeElement?.blur());
+// الأسهم: تقدم ورجوع ويمين ويسار. PageUp/Down: أعلى وأسفل. مع Shift: دوران
+function walk(dt){
+ const axis=(a,b)=>(keys.has(a)?1:0)-(keys.has(b)?1:0);
+ const x=axis('ArrowRight','ArrowLeft'),z=axis('ArrowUp','ArrowDown'),y=axis('PageUp','PageDown');
+ if(turning){yaw+=x*dt*1.5;pitch=clamp(pitch-z*dt*1.5,-1.55,1.55);}
+ else{const sy=Math.sin(yaw),cy=Math.cos(yaw),v=dt*.8;cam[0]+=(cy*x+sy*z)*v;cam[2]+=(sy*x-cy*z)*v;}
+ cam[1]+=y*dt*.8;
+}
 function flat(){
- if(session)return;flatId=requestAnimationFrame(flat);if(!ready)return;upload();if(!got)return;
+ if(session)return;flatId=requestAnimationFrame(flat);
+ const t0=performance.now();walk(Math.min((t0-flatTime)/1000,.05));flatTime=t0;
+ if(!ready)return;upload();if(!got)return;
  if(c.width!==c.clientWidth||c.height!==c.clientHeight){c.width=c.clientWidth;c.height=c.clientHeight;}
  prepareFill();gl.viewport(0,0,c.width,c.height);clearScreen(false);
- const f=1.2,a=c.width/c.height,n=.05,far=100;
+ const f=1.2,a=c.width/c.height,n=.05,far=1000;
  const P=[f/a,0,0,0,0,f,0,0,0,0,(far+n)/(n-far),-1,0,0,2*far*n/(n-far),0];
  const cy=Math.cos(yaw),sy=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch);
  const R=[cy,sy*sp,-sy*cp,0,0,cp,sp,0,sy,-cy*sp,cy*cp,0];
@@ -308,12 +342,6 @@ const same=(a,b)=>a.every((x,i)=>Math.abs(x-b[i])<.01);
 const clock=t=>{t=Math.floor(t||0);const h=Math.floor(t/3600),m=Math.floor(t/60)%60,s=t%60;
  return(h?h+':':'')+String(m).padStart(2,'0')+':'+String(s).padStart(2,'0');};
 const btn=(x,y,w,h,label,act,o={})=>items.push({x,y,w,h,label,act,...o});
-function stepper(x,y,w,h,ctl){
- btn(x,y,96,h,'−',()=>set(ctl,ctl[1]()-ctl[5]));
- btn(x+w-96,y,96,h,'+',()=>set(ctl,ctl[1]()+ctl[5]));
- const val=ctl[1]();
- items.push({x:x+96,y,w:w-192,h,text:ctl[0]+': '+(Math.abs(val)<.005?0:val).toFixed(ctl[5]<.1?2:1)});
-}
 // أيقونات مرسومة (شبكة 24×24) لتظهر بنفس الشكل في كل متصفح؛ التي تنتهي بـ F مملوءة
 const ICONS={
  playF:'M7 4l13 8-13 8z',pauseF:'M6 4h4v16H6zM14 4h4v16h-4z',
@@ -337,23 +365,38 @@ function icon(name,cx,cy,size){
  else{g2.strokeStyle='#fff';g2.lineWidth=2;g2.lineCap=g2.lineJoin='round';g2.stroke(p);}
  g2.restore();
 }
+// صف موحّد لكل إعداد: الاسم (المسه للقيمة الأصلية) — القيمة — زر — شريط — زر
+function row(y,ctl){
+ const[name,get,put,lo,hi,step,def,digits]=ctl,val=get();
+ const nudge=dir=>()=>set(ctl,get()+dir*step);
+ btn(788,y,212,72,name,()=>set(ctl,def),{plain:true,size:30});
+ items.push({x:680,y,w:100,h:72,text:(Math.abs(val)<step/2?0:val).toFixed(digits),ltr:true,size:32});
+ btn(24,y,84,72,'−',nudge(-1),{repeat:true});
+ btn(588,y,84,72,'+',nudge(1),{repeat:true});
+ // التكبير على مقياس لوغاريتمي حتى تكون القيم القريبة من 1 دقيقة
+ const log=name===CTL.zoom[0],toF=x=>log?Math.log(x/lo)/Math.log(hi/lo):(x-lo)/(hi-lo),fromF=f=>log?lo*(hi/lo)**f:lo+f*(hi-lo);
+ items.push({x:132,y,w:432,h:72,slider:clamp(toF(val),0,1),drag:f=>set(ctl,fromF(f))});
+}
+const rows=(y,list,gap=80)=>list.forEach((k,i)=>row(y+i*gap,CTL[k]));
+const TABS=[['التشغيل','playF',0],['المشهد','target',1],['الصورة','image',5],['الخضراء','key',2],['اليدان','hand',3]];
 function layout(){
  items=[];
- [['التشغيل','playF'],['الصورة','image'],['شاشة خضراء','key'],['اليدان','hand']]
-  .forEach(([t,ic],i)=>btn(24+i*220,18,212,80,t,()=>tab=i,{on:tab===i,icon:ic}));
- btn(912,18,88,80,'',()=>showMenu(false),{icon:'close'});
+ TABS.forEach(([t,ic,id],i)=>btn(24+i*177,14,169,96,t,()=>tab=id,{on:tab===id,icon:ic,stack:true,size:28}));
+ btn(912,14,88,96,'',()=>showMenu(false),{icon:'close'});
  items.push({x:212,y:772,w:600,h:64,text:'اقرص هنا واسحب القائمة',icon:'move',handle:true});
+ const toggleBtn=(x,y,w,name,k,ic,after)=>btn(x,y,w,82,name+(S[k]?': تعمل':': متوقف'),()=>{S[k]=!S[k];save();after?.();},{on:S[k],icon:ic,size:30});
  if(tab===0){
-  items.push({x:24,y:125,w:976,h:60,text:clock(v.currentTime)+'  /  '+clock(v.duration),ltr:true});
-  items.push({x:48,y:205,w:928,h:100,seek:true,drag:x=>seekTo(x*v.duration)});
+  items.push({x:24,y:128,w:976,h:56,text:clock(v.currentTime)+'  /  '+clock(v.duration),ltr:true});
+  items.push({x:48,y:200,w:928,h:96,seek:true,drag:x=>seekTo(x*v.duration)});
   [['30','backF',()=>skip(-30)],['10','backF',()=>skip(-10)],['',v.paused?'playF':'pauseF',toggle],['10','fwdF',()=>skip(10)],['30','fwdF',()=>skip(30)]]
-   .forEach(([t,ic,f],i)=>btn(24+i*198,345,184,140,t,f,{icon:ic}));
-  stepper(24,515,480,100,CTL.vol);
-  btn(520,515,480,100,'السرعة: '+v.playbackRate+'×',()=>{const s=[1,1.25,1.5,.5,.75];v.playbackRate=v.defaultPlaybackRate=s[(s.indexOf(v.playbackRate)+1)%s.length];},{icon:'speed'});
-  btn(24,650,232,94,'سنترة',()=>recenterSoon(1),{icon:'target'});
-  btn(272,650,232,94,'إعادة ضبط',reset,{icon:'reset'});
-  btn(520,650,232,94,'الفيديوهات',()=>tab=4,{icon:'film'});
-  btn(768,650,232,94,'خروج',()=>session?.end(),{icon:'exit'});
+   .forEach(([t,ic,f],i)=>btn(24+i*198,330,184,140,t,f,{icon:ic}));
+  row(505,CTL.vol);
+  const rates=[.5,.75,1,1.25,1.5,2];
+  btn(24,600,976,70,'السرعة: '+v.playbackRate+'×',()=>v.playbackRate=v.defaultPlaybackRate=rates[(rates.indexOf(v.playbackRate)+1)%rates.length],{icon:'speed'});
+  btn(24,684,232,76,'سنترة',()=>recenterSoon(1),{icon:'target'});
+  btn(272,684,232,76,'إعادة ضبط',reset,{icon:'reset'});
+  btn(520,684,232,76,'الفيديوهات',()=>tab=4,{icon:'film'});
+  btn(768,684,232,76,'خروج',()=>session?.end(),{icon:'exit'});
  }else if(tab===4){
   const pages=Math.max(1,Math.ceil(files.length/4));page=Math.min(page,pages-1);
   files.slice(page*4,page*4+4).forEach((f,i)=>{const n=page*4+i,name=f.name.length>48?f.name.slice(0,45)+'…':f.name;
@@ -362,27 +405,32 @@ function layout(){
   if(pages>1)btn(272,555,480,90,'صفحة '+(page+1)+' من '+pages,()=>page=(page+1)%pages);
   items.push({x:24,y:665,w:976,h:80,text:'لإضافة فيديوهات أخرى: اخرج واخترها معاً من الصفحة'});
  }else if(tab===1){
-  [CTL.zoom,CTL.dist,CTL.height,CTL.side,CTL.depth,CTL.para,CTL.tilt,CTL.turn,CTL.bright,CTL.contrast,CTL.sat]
-   .forEach((ctl,i)=>stepper(24+(i%2)*496,112+(i>>1)*92,480,82,ctl));
-  btn(520,572,232,82,'سنترة',()=>recenterSoon(1),{icon:'target'});
-  btn(768,572,232,82,'إعادة ضبط',reset,{icon:'reset'});
-  btn(24,664,236,92,'قص الخطوط',()=>{S.cut=!S.cut;save();},{on:S.cut,icon:'cut'});
-  stepper(272,664,480,92,CTL.cutAmount);
-  btn(764,664,236,92,['بلا حشو','حشو: الإطار','حشو: الخلفية'][S.fillMode],()=>{S.fillMode=(S.fillMode+1)%3;blurred=-2;save();},{on:S.fillMode>0,icon:'image'});
+  rows(126,GROUPS.place);
+  btn(680,690,320,70,'سنترة',()=>recenterSoon(1),{icon:'target',size:30});
+  btn(352,690,320,70,'إعادة ضبط',reset,{icon:'reset',size:30});
+  btn(24,690,320,70,S.grabScene?'سحب باليد: يعمل':'سحب باليد: متوقف',()=>{S.grabScene=!S.grabScene;save();},{on:S.grabScene,icon:'hand',size:28});
+ }else if(tab===5){
+  rows(126,GROUPS.image);
+  toggleBtn(520,548,480,'قص الخطوط','cut','cut');
+  btn(24,548,480,82,['الحشو: بلا','الحشو: من الإطار','الحشو: لون الخلفية'][S.fillMode],()=>{S.fillMode=(S.fillMode+1)%3;blurred=-2;save();},{on:S.fillMode>0,icon:'image',size:30});
  }else if(tab===3){
-  const flip=(y,name,k,ic)=>btn(152,y,720,95,name+(S[k]?': تعمل':': متوقفة'),()=>{S[k]=!S[k];save();},{on:S[k],icon:ic});
-  flip(120,'إظهار اليدين','showHands','eye');flip(230,'التفاعل باليد','touch','hand');flip(340,'تلامس الأنف','noseTouch','target');
-  stepper(152,465,720,90,CTL.safe);stepper(152,575,720,90,CTL.softness);
-  items.push({x:152,y:690,w:720,h:50,text:'دفع الرأس 0 = متوقف (الأقرب للواقع)'});
+  toggleBtn(520,128,480,'إظهار اليدين','showHands','eye');
+  toggleBtn(24,128,480,'التفاعل باليد','touch','hand');
+  toggleBtn(520,224,480,'تلامس الأنف','noseTouch','target');
+  toggleBtn(24,224,480,'تصفيقتان للقائمة','doubleClap','hand');
+  rows(336,GROUPS.hands,92);
+  items.push({x:24,y:540,w:976,h:60,text:'دفع الرأس 0 = متوقف (الأقرب للواقع)',size:30});
+  items.push({x:24,y:600,w:976,h:60,text:'المس اسم أي إعداد لإرجاعه إلى قيمته الأصلية',size:30});
  }else{
-  items.push({x:24,y:120,w:420,h:420,video:true,pick:true});
-  items.push({x:24,y:545,w:420,h:50,text:'المس الصورة لالتقاط اللون'});
-  btn(470,120,530,90,S.key?'الشاشة الخضراء: تعمل':'الشاشة الخضراء: متوقفة',()=>{S.key=!S.key;save();},{on:S.key,icon:'key'});
-  KEYS.forEach((k,i)=>btn(470+i*90,230,80,80,'',()=>{S.keyColor=[...k];S.key=true;save();},{swatch:k,on:same(k,S.keyColor)}));
-  stepper(470,330,530,85,CTL.tol);stepper(470,425,530,85,CTL.soft);stepper(470,520,530,85,CTL.spill);
-  items.push({x:850,y:650,w:150,h:90,text:'الخلفية'});
-  BGS.forEach((k,i)=>btn(326+i*86,655,78,80,'',()=>{S.bg=[...k];S.passthrough=false;save();},{swatch:k,on:!S.passthrough&&same(k,S.bg)}));
-  if(xrMode==='immersive-ar')btn(24,650,286,90,'كاميرا الغرفة',()=>{S.passthrough=!S.passthrough;save();},{on:S.passthrough,icon:'camera'});
+  items.push({x:24,y:128,w:300,h:300,video:true,pick:true});
+  items.push({x:24,y:432,w:300,h:44,text:'المس الصورة لالتقاط اللون',size:26});
+  toggleBtn(348,128,652,'الشاشة الخضراء','key','key');
+  KEYS.forEach((k,i)=>btn(348+i*110,230,100,80,'',()=>{S.keyColor=[...k];S.key=true;save();},{swatch:k,on:same(k,S.keyColor)}));
+  items.push({x:348,y:330,w:652,h:60,text:'↑ اللون المراد حذفه',size:28});
+  rows(482,GROUPS.green,74);
+  items.push({x:868,y:708,w:132,h:60,text:'الخلفية',size:28});
+  BGS.forEach((k,i)=>btn(340+i*86,708,76,60,'',()=>{S.bg=[...k];S.passthrough=false;save();},{swatch:k,on:!S.passthrough&&same(k,S.bg)}));
+  if(xrMode==='immersive-ar')btn(24,708,290,60,'كاميرا الغرفة',()=>{S.passthrough=!S.passthrough;save();},{on:S.passthrough,icon:'camera',size:28});
  }
 }
 function paint(hover){
@@ -391,11 +439,16 @@ function paint(hover){
  g2.textAlign='center';g2.textBaseline='middle';
  const label=(t,x,y,max,ltr)=>{g2.direction=ltr||!/[\u0600-\u06ff]/.test(t)?'ltr':'rtl';g2.fillStyle='#fff';g2.fillText(t,x,y,max);};
  for(const b of items){
-  g2.font=(b.h>=130?'52px':'34px')+' system-ui';
-  if(b.act){
+  g2.font=(b.size||(b.h>=130?52:34))+'px system-ui';
+  if(b.act&&!(b.plain&&!hover.has(b.x+','+b.y))){
    g2.fillStyle=b.swatch?css(b.swatch):b.on?'#2f6fe0':hover.has(b.x+','+b.y)?'#4a4d60':'#2b2d39';
    g2.fillRect(b.x,b.y,b.w,b.h);
    if(b.swatch){g2.lineWidth=b.on?8:2;g2.strokeStyle=b.on?'#ffd400':'#888';g2.strokeRect(b.x,b.y,b.w,b.h);}
+  }
+  if(b.slider!==undefined){
+   const y=b.y+b.h/2,at=b.x+b.w*b.slider;
+   g2.fillStyle='#3a3c49';g2.fillRect(b.x,y-8,b.w,16);g2.fillStyle='#2f6fe0';g2.fillRect(b.x,y-8,at-b.x,16);
+   g2.fillStyle='#fff';g2.beginPath();g2.arc(at,y,22,0,7);g2.fill();
   }
   if(b.handle){g2.fillStyle=grab?'#2f6fe0':'#2b2d39';g2.fillRect(b.x,b.y,b.w,b.h);}
   if(b.seek){
@@ -406,6 +459,7 @@ function paint(hover){
   if(b.video&&v.readyState>=2)g2.drawImage(v,0,0,v.videoWidth,v.videoHeight/2,b.x,b.y,b.w,b.h);
   const t=b.label||b.text,mid=b.x+b.w/2,cy=b.y+b.h/2;
   if(b.icon&&!t)icon(b.icon,mid,cy,b.h*.5);
+  else if(b.icon&&b.stack){icon(b.icon,mid,cy-18,36);label(t,mid,cy+24,b.w-10);}
   else if(b.icon&&b.h>=130){icon(b.icon,mid,cy-18,64);label(t,mid,cy+44,b.w-10);}
   else if(b.icon){const size=b.w<240?32:40,room=b.w-size-30,tw=Math.min(g2.measureText(t).width,room),
     left=mid-(tw+size+12)/2;
@@ -426,6 +480,12 @@ function press(b,x,y){
  dirty=true;
 }
 let head=null,grab=null;
+// الضغط المستمر على − أو + يكرر الخطوة ويتسارع
+function holdStep(st,now,under){
+ const h=st.held;if(!h||now<h.next)return;
+ if(!under||under.x!==h.b.x||under.y!==h.b.y){st.held=null;return;}
+ under.act();h.every=Math.max(30,h.every*.85);h.next=now+h.every;dirty=true;
+}
 const norm=a=>{const l=len(a)||1;return a.map(x=>x/l);};
 const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
 // اللوحة تواجه الرأس دائماً أينما وُضعت
@@ -476,6 +536,8 @@ function startGrab(source,side,rayM){
  grab={source,side,dist:len(sub(point,o)),offset:sub(quad.c,point)};return true;
 }
 
+const palmNormal=(w,a,b)=>w&&a&&b?norm(cross(sub(a,w),sub(b,w))):null;
+
 /* ================= السنترة ================= */
 let recenterIn=0;
 const recenterSoon=(frames=3)=>{recenterIn=frames;};
@@ -492,23 +554,57 @@ let anchor=[0,0,0];
 
 /* ================= اليدان ================= */
 const hands={},handState={left:{},right:{}};
-let clap={apartAt:-1e9,last:-1e9,d:1,t:0};
+let clap={apartAt:-1e9,apartD:0,between:false,last:-1e9,first:-1e9,d:1,t:0,flat:false};
+// التصفيقة: يدان متباعدتان، ثم تقتربان تدريجياً وبسرعة، والكفّان متوازيان
 function checkClap(now){
  const L=hands.left,R=hands.right;
  if(L&&R){
-  const d=len(sub(L.palm,R.palm));
-  if(d>.2)clap.apartAt=now;
-  clap.d=d;clap.t=now;
-  if(d<.11)fireClap(now);
- }else if(now-clap.t<250&&clap.d<.17){
-  // النظارة كثيراً ما تفقد إحدى اليدين لحظة التلامس
-  fireClap(now);clap.d=1;
+  const gap=sub(L.palm,R.palm),d=len(gap),u=gap.map(x=>x/(d||1));
+  const facing=h=>!h.normal||Math.abs(dot3(h.normal,u))>.5;
+  if(d>.22){clap.apartAt=now;clap.apartD=d;clap.between=false;}
+  else if(d>=.13)clap.between=true;
+  clap.flat=facing(L)&&facing(R);clap.d=d;clap.t=now;
+  if(d<.13&&clapMotion(now,d,.35))fireClap(now);
+ }else if(now-clap.t<250&&clap.d<.15&&clapMotion(clap.t,clap.d,.6)){
+  // النظارة كثيراً ما تفقد إحدى اليدين لحظة التلامس: تُقبل فقط إن كان الاقتراب سريعاً جداً
+  fireClap(now);
  }
 }
+// القفزة المفاجئة (خطأ تتبع) لا تمر بمسافة وسطى، والتقريب البطيء لا يبلغ السرعة المطلوبة
+function clapMotion(now,d,minSpeed){
+ const time=(now-clap.apartAt)/1000;
+ return clap.flat&&clap.between&&time>0&&time<.6&&(clap.apartD-d)/time>=minSpeed;
+}
 function fireClap(now){
- // تصفيقة = يدان كانتا متباعدتين ثم اقتربتا بسرعة
- if(now-clap.apartAt>600||now-clap.last<700)return;
- clap.last=now;clap.apartAt=-1e9;showMenu(!menuOpen);
+ clap.apartAt=-1e9;clap.d=1;
+ if(now-clap.last<700)return;
+ if(S.doubleClap&&now-clap.first>1500){clap.first=now;return;}
+ clap.first=-1e9;clap.last=now;showMenu(!menuOpen);
+}
+
+/* ================= تحريك المشهد باليد ================= */
+// قرصة بيد: سحب. قرصتان: تدوير وتكبير حول منتصف اليدين
+let grabbed=[];
+const turnY=(a,v)=>[Math.cos(a)*v[0]+Math.sin(a)*v[2],v[1],-Math.sin(a)*v[0]+Math.cos(a)*v[2]];
+const toLocal=v=>{const R=rot();return[0,1,2].map(i=>R[i*3]*v[0]+R[i*3+1]*v[1]+R[i*3+2]*v[2]);};
+function dragScene(pinches){
+ const now=pinches.slice(0,2),same=now.length===grabbed.length&&now.every((g,i)=>g.source===grabbed[i].source);
+ const before=grabbed;grabbed=now;
+ if(!same||!now.length)return;
+ const mid=list=>list[0].at.map((x,i)=>list.reduce((t,g)=>t+g.at[i],0)/list.length);
+ const p0=mid(before),p1=mid(now);
+ let turn=0,k=1;
+ if(now.length===2){
+  const a=sub(before[1].at,before[0].at),b=sub(now[1].at,now[0].at);
+  turn=Math.atan2(-b[2],b[0])-Math.atan2(-a[2],a[0]);
+  turn=Math.atan2(Math.sin(turn),Math.cos(turn));
+  const old=S.scale;
+  S.scale=clamp(old*len(b)/Math.max(len(a),.01),.1,6);k=S.scale/old;
+ }
+ const arm=turnY(turn,sub(origin,p0)).map((x,i)=>x*k+p1[i]-origin[i]);
+ yaw0=Math.atan2(Math.sin(yaw0+turn),Math.cos(yaw0+turn));
+ const shift=toLocal(arm);
+ move=move.map((x,i)=>clamp(x*k+shift[i],-20,20));
 }
 function drawOverlay(P,V,vh,cursors){
  gl.disable(gl.DEPTH_TEST);gl.enable(gl.BLEND);gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
@@ -553,7 +649,7 @@ function surfaceAt(d){
 }
 function updateTouch(dt,now){
  headLocal=toScene(head.p);
- const active=S.touch&&!quad&&got,nose=S.noseTouch&&!quad&&got;
+ const active=S.touch&&!quad&&got&&!grabbed.length,nose=S.noseTouch&&!quad&&got;
  if((nose||active&&Object.keys(hands).length)&&now-depthAt>80&&v.readyState>=2){
   d2.drawImage(v,0,v.videoHeight/2,v.videoWidth,v.videoHeight/2,0,0,128,128);
   depthPix=d2.getImageData(0,0,128,128).data;depthAt=now;
@@ -568,7 +664,7 @@ function updateTouch(dt,now){
    if(depth>0){target=Math.min(depth,deepest)*S.softness;s.on=true;s.point=dir.map(x=>x*surf);}
   }
   // نابض قليل التخميد: يتبع الضغط ثم يهتز عند رفع اليد
-  s.v+=((target-s.a)*260-s.v*9)*dt;s.a=clamp(s.a+s.v*dt,-.12,.2);
+  s.v+=((target-s.a)*260-s.v*9)*dt;s.a=clamp(s.a+s.v*dt,-.3,.6);
   if(!enabled){s.a=0;s.v=0;}
   touchData.set([...s.point,s.a],i*4);touchRadius[i]=radius*1.8;
  };
@@ -585,17 +681,17 @@ async function enterXR(){
  cancelAnimationFrame(flatId);
  await gl.makeXRCompatible();
  // الافتراضي يحذف كل ما هو أقرب من 10 سم، فيختفي الوجه قبل أن يلمسه أنفك
- session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl),depthNear:.02,depthFar:100});
+ session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl),depthNear:.02,depthFar:1000});
  const space=await session.requestReferenceSpace('local');
  // اختصار السنترة في النظارة نفسها (قرصة مطوّلة / زر Meta) يصل من هنا
  space.addEventListener('reset',()=>recenterSoon(3));
  if(ready)v.play();
  recenterSoon(15);menuOpen=false;quad=null;head=null;lastTime=-1;
  let prevT=0,lastPaint=0,lastSig='';
- const selects=[],was={};
- session.addEventListener('selectstart',e=>selects.push(e.inputSource));
- session.addEventListener('selectend',e=>{if(grab?.source===e.inputSource)endGrab();});
- session.addEventListener('end',()=>{session=null;origin=[0,0,0];move=[0,0,0];yaw0=pitch0=0;menuOpen=false;quad=null;grab=null;lastTime=-1;flat();});
+ const selects=[],was={},held=new Set(),rayState=new Map();
+ session.addEventListener('selectstart',e=>{selects.push(e.inputSource);held.add(e.inputSource);});
+ session.addEventListener('selectend',e=>{held.delete(e.inputSource);if(grab?.source===e.inputSource)endGrab();});
+ session.addEventListener('end',()=>{session=null;origin=[0,0,0];move=[0,0,0];yaw0=pitch0=0;menuOpen=false;quad=null;grab=null;grabbed=[];lastTime=-1;flat();});
  const loop=(time,frame)=>{
   if(!session)return;
   session.requestAnimationFrame(loop);
@@ -616,21 +712,32 @@ async function enterXR(){
    if(s.hand&&frame.getJointPose){
     const joint=n=>{const sp=s.hand.get(n),j=sp&&frame.getJointPose(sp,space);return j?[j.transform.position.x,j.transform.position.y,j.transform.position.z]:null;};
     const tip=joint('index-finger-tip'),palm=joint('middle-finger-metacarpal');
-    if(tip&&palm)hands[side]={tip,palm,thumb:joint('thumb-tip'),middle:joint('middle-finger-tip'),joints:[...s.hand.keys()].map(joint).filter(Boolean)};
+    if(tip&&palm)hands[side]={tip,palm,thumb:joint('thumb-tip'),middle:joint('middle-finger-tip'),normal:palmNormal(joint('wrist'),joint('index-finger-metacarpal'),joint('pinky-finger-metacarpal')),joints:[...s.hand.keys()].map(joint).filter(Boolean)};
    }
    const rp=s.targetRaySpace&&frame.getPose(s.targetRaySpace,space);
    rays.push({s,side,m:rp&&rp.transform.matrix});
    // عصا وأزرار ذراع التحكم فقط؛ قرصة اليد لا تحرّك المشهد أبداً
    const g=s.gamepad;if(!g||isHand)continue;
    const dz=x=>Math.abs(x||0)>.25?x:0,X=dz(g.axes[2]),Y=dz(g.axes[3]);
-   if(side==='right'){yaw0-=X*dt*1.2;set(CTL.tilt,pitch0-Y*dt);}else if(Y)set(CTL.dist,-move[2]+Y*dt);
+   if(side==='right'){yaw0-=X*dt*1.2;pitch0=clamp(pitch0-Y*dt,-Math.PI,Math.PI);}else if(Y)move[2]=clamp(move[2]-Y*dt,-6,6);
    const b=[1,4,5].map(i=>!!g.buttons[i]?.pressed),w=was[side]||[];
    if(b[0]&&!w[0])showMenu(!menuOpen);
    if(b[1]&&!w[1])toggle();
    if(b[2]&&!w[2])recenterSoon(1);
    was[side]=b;
   }
-  if(session.visibilityState==='visible'||!session.visibilityState)checkClap(now);
+  // لا تصفيق أثناء القرص: تقريب اليدين حينها يعني تصغير المشهد
+  if((session.visibilityState==='visible'||!session.visibilityState)&&!held.size)checkClap(now);
+  else clap.apartAt=-1e9;
+  const pinches=[];
+  if(S.grabScene&&!quad)for(const r of rays){
+   if(!held.has(r.s))continue;
+   const h=hands[r.side];
+   const at=h?.thumb?h.tip.map((x,i)=>(x+h.thumb[i])/2):r.m&&[r.m[12],r.m[13],r.m[14]];
+   if(at)pinches.push({source:r.s,at});
+  }
+  pinches.sort((a,b)=>a.source.handedness<b.source.handedness?-1:1);
+  dragScene(pinches);
 
   const hover=new Set(),cursors=[];
   if(quad){
@@ -646,26 +753,35 @@ async function enterXR(){
    // اللمس المباشر بالسبابة
    for(const side of['left','right']){
     const h=hands[side],st=handState[side];
-    if(!h||grab){st.ready=false;st.drag=null;continue;}
+    if(!h||grab){st.ready=false;st.drag=st.held=null;continue;}
     const[x,y,d]=onPanel(h.tip),inside=x>=0&&x<=MW&&y>=0&&y<=MH;
     nearPanel[side]=inside&&d<.1&&d>-.1;
-    if(d>.022||!inside){st.ready=d>.022;st.drag=null;}
+    if(d>.022||!inside){st.ready=d>.022;st.drag=st.held=null;}
     if(inside&&d<.06&&d>-.05){const b=hit(x,y);if(b)hover.add(b.x+','+b.y);}
     if(st.drag){st.drag.drag(clamp((x-st.drag.x)/st.drag.w,0,1));dirty=true;}
     else if(armed&&st.ready&&inside&&d<=.008&&d>-.05){
      st.ready=false;const b=hit(x,y);
      if(b?.drag)st.drag=b;
+     if(b?.repeat)st.held={b,next:now+450,every:120};
      press(b,x,y);
      if(!quad)break;
     }
+    holdStep(st,now,hit(x,y));
    }
    // من بعيد: أشر ثم اقرص (أو الزناد)
    if(quad&&!grab)for(const r of rays){
+    const st=rayState.get(r.s)||{};rayState.set(r.s,st);
+    if(!held.has(r.s))st.drag=st.held=null;
     if(!r.m||nearPanel[r.side])continue;
     const pt=rayHit(r.m);if(!pt)continue;
     const b=hit(...pt);if(b)hover.add(b.x+','+b.y);
     cursors.push([0,1,2].map(i=>quad.c[i]+quad.r[i]*(pt[0]/MW-.5)*PW+quad.u[i]*(.5-pt[1]/MH)*PH));
-    if(armed&&selects.includes(r.s)){press(b,...pt);if(!quad)break;}
+    if(st.drag){st.drag.drag(clamp((pt[0]-st.drag.x)/st.drag.w,0,1));dirty=true;}
+    if(armed&&selects.includes(r.s)){
+     if(held.has(r.s)){if(b?.drag)st.drag=b;if(b?.repeat)st.held={b,next:now+450,every:120};}
+     press(b,...pt);if(!quad)break;
+    }
+    holdStep(st,now,b);
    }
   }
   selects.length=0;
@@ -701,10 +817,11 @@ $('pp').onclick=toggle;$('bk').onclick=()=>skip(-10);$('fw').onclick=()=>skip(10
 $('rc').onclick=()=>{if(session)recenterSoon(1);else{yaw=pitch=0;cam=[0,0,0];yaw0=pitch0=0;move=[0,0,0];}};
 $('rs').onclick=reset;
 $('hide').onclick=()=>$('panel').hidden=!$('panel').hidden;
-const sliders=Object.values(CTL).map(ctl=>{
- const l=document.createElement('label'),r=document.createElement('input');
- r.type='range';r.min=ctl[3];r.max=ctl[4];r.step=.01;r.oninput=()=>set(ctl,+r.value);
- l.append(ctl[0],r);$('panel').append(l);return[r,ctl];});
+const sliders=Object.entries(GROUPS).flatMap(([g,keys])=>keys.map(k=>{
+ const ctl=CTL[k],l=document.createElement('label'),t=document.createElement('span'),r=document.createElement('input');
+ r.type='range';r.min=ctl[3];r.max=ctl[4];r.step=ctl[5];r.oninput=()=>{set(ctl,+r.value);sync();};
+ t.ondblclick=()=>set(ctl,ctl[6]);
+ l.append(t,r);document.querySelector(`[data-g="${g}"]`).append(l);return[r,ctl,t];}));
 const hex=c=>'#'+c.map(x=>Math.round(x*255).toString(16).padStart(2,'0')).join('');
 const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16)/255);
 $('key').onchange=e=>{S.key=e.target.checked;save();};
@@ -713,14 +830,16 @@ $('bgc').oninput=e=>{S.bg=rgb(e.target.value);S.passthrough=false;save();};
 $('hands').onchange=e=>{S.showHands=e.target.checked;save();};
 $('touch').onchange=e=>{S.touch=e.target.checked;save();};
 $('nose').onchange=e=>{S.noseTouch=e.target.checked;save();};
+$('grabScene').onchange=e=>{S.grabScene=e.target.checked;save();};
+$('dclap').onchange=e=>{S.doubleClap=e.target.checked;save();};
 $('cut').onchange=e=>{S.cut=e.target.checked;save();};
 $('fill').onchange=e=>{S.fillMode=+e.target.value;blurred=-2;save();};
 $('q').onchange=e=>{S.quality=+e.target.value;save();buildGrid();};
 $('q').value=S.quality;
 const seek=$('seek');seek.oninput=()=>seekTo(seek.value*v.duration);
 function sync(){
- for(const[r,ctl]of sliders)if(document.activeElement!==r)r.value=ctl[1]();
- $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
+ for(const[r,ctl,t]of sliders){t.textContent=ctl[0]+': '+ctl[1]().toFixed(ctl[7]);if(document.activeElement!==r)r.value=ctl[1]();}
+ $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('grabScene').checked=S.grabScene;$('dclap').checked=S.doubleClap;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
  if(document.activeElement!==$('keyc'))$('keyc').value=hex(S.keyColor);
  if(document.activeElement!==$('bgc'))$('bgc').value=hex(S.bg);
  if(v.duration&&document.activeElement!==seek)seek.value=v.currentTime/v.duration;
