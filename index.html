@@ -21,7 +21,7 @@ canvas{width:100vw;height:100vh;display:block;touch-action:none}
  <button id="rc">🎯 سنترة</button> <button id="rs">↺ إعادة ضبط</button>
  <button id="hide">👁 إخفاء اللوحة</button>
  <div id="panel">
-  <fieldset data-g="sound"><legend>التشغيل</legend><label>موضع الفيديو<input type="range" id="seek" min="0" max="1" step=".001" value="0"></label><label><span><input type="checkbox" id="spatial"> الصوت من نقطة في المشهد (في النظارة)</span></label><label><span><input type="checkbox" id="follow"> النقطة تتبع ما وُضعت عليه</span></label></fieldset>
+  <fieldset data-g="sound"><legend>التشغيل</legend><label>موضع الفيديو<input type="range" id="seek" min="0" max="1" step=".001" value="0"></label></fieldset>
   <fieldset data-g="place"><legend>المشهد</legend><label><span><input type="checkbox" id="grabScene"> سحب المشهد باليد (في النظارة)</span></label></fieldset>
   <fieldset data-g="image"><legend>الصورة</legend>
    <label><span><input type="checkbox" id="cut"> قص الخطوط</span></label>
@@ -33,7 +33,6 @@ canvas{width:100vw;height:100vh;display:block;touch-action:none}
   <fieldset data-g="hands"><legend>اليدان</legend>
    <label><span><input type="checkbox" id="hands"> إظهار اليدين</span></label>
    <label><span><input type="checkbox" id="touch"> التفاعل باليد</span></label>
-   <label><span><input type="checkbox" id="pinch"> الإمساك بالقرص</span></label>
    <label><span><input type="checkbox" id="nose"> تلامس الأنف</span></label>
    <label><span><input type="checkbox" id="dclap"> تصفيقتان لإظهار القائمة</span></label></fieldset>
  </div>
@@ -48,7 +47,7 @@ const gl=$('c').getContext('webgl2',{xrCompatible:true,antialias:true});
 /* ================= الإعدادات ================= */
 const DEF={scale:1,strength:1,anchorLock:1,bright:1,contrast:1,sat:1,volume:1,
  key:false,keyColor:[0,1,0],tol:.22,soft:.08,spill:.5,bg:[0,0,0],passthrough:false,quality:384,
- showHands:true,touch:true,pushDist:0,noseTouch:true,softness:1,handSize:.4,pinchGrab:true,noseSize:1,noseSoft:1,spatial:false,soundFollow:true,soundPts:{},menuPos:null,
+ showHands:true,touch:true,pushDist:0,noseTouch:true,softness:1,menuPos:null,
  cut:false,cutAmount:.5,fillMode:0,grabScene:false,doubleClap:false};
 const S={...DEF};
 try{Object.assign(S,JSON.parse(localStorage.getItem('depthPlayer')||'{}'));}catch{}
@@ -78,17 +77,14 @@ const CTL={
  soft:prop('نعومة الحواف','soft',.001,1),
  spill:prop('تنظيف الانعكاس','spill',0,1),
  safe:prop('دفع الرأس (م)','pushDist',0,3),
- softness:prop('طراوة اليد','softness',0,5),
- handSize:prop('حجم لمسة اليد','handSize',.1,2),
- noseSize:prop('حجم لمسة الأنف','noseSize',.1,3),
- noseSoft:prop('طراوة الأنف','noseSoft',0,5)};
+ softness:prop('طراوة اللمس','softness',0,5)};
 // نفس المجموعات ونفس الترتيب في الصفحة وفي النظارة
 const GROUPS={place:['zoom','dist','height','side','tilt','turn','para'],image:['depth','bright','contrast','sat','cutAmount'],
- green:['tol','soft','spill'],hands:['handSize','softness','noseSize','noseSoft','safe'],sound:['vol']};
+ green:['tol','soft','spill'],hands:['softness','safe'],sound:['vol']};
 const set=(c,x)=>c[2](clamp(Math.round(x/c[5])*c[5],c[3],c[4]));
 function reset(){yaw0=pitch0=0;move=[0,0,0];
  S.menuPos=null;if(menuOpen)showMenu(true);
- for(const k of['scale','strength','anchorLock','bright','contrast','sat','pushDist','softness','handSize','noseSize','noseSoft','cutAmount'])S[k]=DEF[k];save();}
+ for(const k of['scale','strength','anchorLock','bright','contrast','sat','pushDist','softness','cutAmount'])S[k]=DEF[k];save();}
 const toggle=()=>v.paused?v.play():v.pause();
 const seekTo=t=>{if(v.duration)v.currentTime=clamp(t,0,v.duration-.05);};
 const skip=t=>seekTo(v.currentTime+t);
@@ -116,7 +112,7 @@ function program(vs,fs){
 const meshProg=program(`#version 300 es
 uniform sampler2D T;uniform mat4 P,V;uniform mat3 M;uniform float strength,scale;uniform vec3 origin,move;uniform int G;uniform highp int useCut;out vec2 uv;out float jump;
 float invAt(vec2 p){return textureLod(T,vec2(p.x,.5+(1.-clamp(p.y,.001,.999))*.5),0.).r/.2;}
-uniform vec3 headPos;uniform float safe,touchR[11];uniform vec4 touch[11],pull[2];uniform vec3 pullD[2];
+uniform vec3 headPos;uniform float safe,touchR[9];uniform vec4 touch[9];
 const float PI=3.14159265;
 void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
  float w=invAt(uv);
@@ -132,7 +128,7 @@ void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
  if(hd<2.*safe)q=headPos+away/max(hd,1e-4)*(safe+hd*hd/(4.*safe));
  // لمس طري: انخفاض تحت اليد وانتفاخ خفيف حوله، والقيمة السالبة هي ارتداد الاهتزاز
  vec3 bend=vec3(0);float total=0.;
- for(int k=0;k<11;k++){float a=touch[k].w,R=touchR[k];if(abs(a)<.001)continue;
+ for(int k=0;k<9;k++){float a=touch[k].w,R=touchR[k];if(abs(a)<.001)continue;
   vec3 off=q-touch[k].xyz;float x=length(off)/R;if(x>3.)continue;
   float dent=exp(-x*x),ring=exp(-(x-1.7)*(x-1.7)*3.);
   vec3 ray=normalize(q),side=off-ray*dot(off,ray);
@@ -140,8 +136,6 @@ void main(){int i=gl_VertexID;uv=vec2(i%(G+1),i/(G+1))/float(G);
   // متوسط موزون: أصابع متقاربة لا يتراكم تأثيرها فيتمزق السطح
   float l=length(b);bend+=b*l;total+=l;}
  bend/=max(total,1e-5);
- // الإمساك: ما حول القرصة ينسحب مع اليد كالمطاط
- for(int k=0;k<2;k++){if(pull[k].w<=0.)continue;float x=length(q-pull[k].xyz)/pull[k].w;bend+=pullD[k]*exp(-x*x);}
  gl_Position=P*V*vec4(M*(q+bend+move)+origin,1);}`,
 `#version 300 es
 precision highp float;uniform sampler2D T;in vec2 uv;in float jump;out vec4 o;
@@ -288,7 +282,7 @@ function drawMesh(P,V){
  gl.uniform1i(u('T'),0);gl.uniform1i(u('G'),S.quality);
  gl.uniformMatrix4fv(u('P'),false,P);gl.uniformMatrix4fv(u('V'),false,V);gl.uniformMatrix3fv(u('M'),false,rot());
  gl.uniform3fv(u('origin'),origin);gl.uniform3fv(u('move'),move);
- gl.uniform3fv(u('headPos'),headLocal);gl.uniform1f(u('safe'),S.pushDist);gl.uniform4fv(u('touch[0]'),touchData);gl.uniform1fv(u('touchR[0]'),touchRadius);gl.uniform4fv(u('pull[0]'),pullData);gl.uniform3fv(u('pullD[0]'),pullShift);
+ gl.uniform3fv(u('headPos'),headLocal);gl.uniform1f(u('safe'),S.pushDist);gl.uniform4fv(u('touch[0]'),touchData);gl.uniform1fv(u('touchR[0]'),touchRadius);
  for(const k of['strength','scale','tol','soft','spill','bright','contrast','sat'])gl.uniform1f(u(k),S[k]);
  gl.uniform1i(u('useCut'),S.cut?1:0);gl.uniform1f(u('cutAmount'),S.cutAmount);
  gl.uniform1i(u('useKey'),S.key?1:0);gl.uniform3fv(u('keyColor'),S.keyColor);
@@ -350,7 +344,6 @@ const clock=t=>{t=Math.floor(t||0);const h=Math.floor(t/3600),m=Math.floor(t/60)
 const btn=(x,y,w,h,label,act,o={})=>items.push({x,y,w,h,label,act,...o});
 // أيقونات مرسومة (شبكة 24×24) لتظهر بنفس الشكل في كل متصفح؛ التي تنتهي بـ F مملوءة
 const ICONS={
- speaker:'M3 9h4l5-5v16l-5-5H3zM15 9a4 4 0 010 6M18 6a8 8 0 010 12',
  playF:'M7 4l13 8-13 8z',pauseF:'M6 4h4v16H6zM14 4h4v16h-4z',
  backF:'M11 6l-8 6 8 6zM21 6l-8 6 8 6z',fwdF:'M3 6l8 6-8 6zM13 6l8 6-8 6z',
  prevF:'M5 5h2v14H5zM19 5L8 12l11 7z',nextF:'M17 5h2v14h-2zM5 5l11 7-11 7z',
@@ -399,9 +392,7 @@ function layout(){
    .forEach(([t,ic,f],i)=>btn(24+i*198,330,184,140,t,f,{icon:ic}));
   row(505,CTL.vol);
   const rates=[.5,.75,1,1.25,1.5,2];
-  btn(24,600,300,70,'السرعة: '+v.playbackRate+'×',()=>v.playbackRate=v.defaultPlaybackRate=rates[(rates.indexOf(v.playbackRate)+1)%rates.length],{icon:'speed',size:28});
-  btn(336,600,350,70,S.spatial?'صوت من نقطة: يعمل':'صوت من نقطة: متوقف',()=>{S.spatial=!S.spatial;save();routeSound();},{on:S.spatial,icon:'speaker',size:28});
-  btn(698,600,302,70,'ضع نقطة الصوت',()=>{S.spatial=true;save();routeSound();showMenu(false);editSound=true;stale=null;},{icon:'move',size:28});
+  btn(24,600,976,70,'السرعة: '+v.playbackRate+'×',()=>v.playbackRate=v.defaultPlaybackRate=rates[(rates.indexOf(v.playbackRate)+1)%rates.length],{icon:'speed'});
   btn(24,684,232,76,'سنترة',()=>recenterSoon(1),{icon:'target'});
   btn(272,684,232,76,'إعادة ضبط',reset,{icon:'reset'});
   btn(520,684,232,76,'الفيديوهات',()=>tab=4,{icon:'film'});
@@ -423,13 +414,13 @@ function layout(){
   toggleBtn(520,548,480,'قص الخطوط','cut','cut');
   btn(24,548,480,82,['الحشو: بلا','الحشو: من الإطار','الحشو: لون الخلفية'][S.fillMode],()=>{S.fillMode=(S.fillMode+1)%3;blurred=-2;save();},{on:S.fillMode>0,icon:'image',size:30});
  }else if(tab===3){
-  toggleBtn(680,128,320,'اليدان','showHands','eye');
-  toggleBtn(352,128,320,'اللمس','touch','hand');
-  toggleBtn(24,128,320,'الإمساك','pinchGrab','hand');
+  toggleBtn(520,128,480,'إظهار اليدين','showHands','eye');
+  toggleBtn(24,128,480,'التفاعل باليد','touch','hand');
   toggleBtn(520,224,480,'تلامس الأنف','noseTouch','target');
   toggleBtn(24,224,480,'تصفيقتان للقائمة','doubleClap','hand');
-  rows(322,GROUPS.hands,80);
-  items.push({x:24,y:722,w:976,h:40,text:'المس اسم أي إعداد لإرجاعه إلى قيمته الأصلية',size:28});
+  rows(336,GROUPS.hands,92);
+  items.push({x:24,y:540,w:976,h:60,text:'دفع الرأس 0 = متوقف (الأقرب للواقع)',size:30});
+  items.push({x:24,y:600,w:976,h:60,text:'المس اسم أي إعداد لإرجاعه إلى قيمته الأصلية',size:30});
  }else{
   items.push({x:24,y:128,w:300,h:300,video:true,pick:true});
   items.push({x:24,y:432,w:300,h:44,text:'المس الصورة لالتقاط اللون',size:26});
@@ -637,10 +628,10 @@ function drawOverlay(P,V,vh,cursors){
 }
 
 /* ================= اللمس ================= */
-// أطراف الأصابع الخمسة لكل يد
-const CONTACTS=[['thumb',.025],['tip',.025],['middle',.025],['ring',.023],['pinky',.022]];
-const touchData=new Float32Array(44),touchRadius=new Float32Array(11);let headLocal=[0,0,0];
-const springs=[...Array(11)].map(()=>({a:0,v:0,point:[0,0,0],on:false}));
+// أطراف الإبهام والسبابة والوسطى والكف لكل يد
+const CONTACTS=[['thumb',.035],['tip',.035],['middle',.035],['palm',.06]];
+const touchData=new Float32Array(36),touchRadius=new Float32Array(9);let headLocal=[0,0,0];
+const springs=[...Array(9)].map(()=>({a:0,v:0,point:[0,0,0],on:false}));
 const dc=document.createElement('canvas');dc.width=dc.height=128;
 const d2=dc.getContext('2d',{willReadFrequently:true});let depthPix=null,depthAt=0;
 // من إحداثيات الغرفة إلى إحداثيات المشهد
@@ -658,190 +649,29 @@ function surfaceAt(d){
 }
 function updateTouch(dt,now){
  headLocal=toScene(head.p);
- const active=S.touch&&!quad&&got&&!grabbed.length&&!editSound,nose=S.noseTouch&&!quad&&got&&!editSound;
- const sound=got&&(editSound||S.spatial);
- if((sound||nose||active&&Object.keys(hands).length)&&now-depthAt>80&&v.readyState>=2){
+ const active=S.touch&&!quad&&got&&!grabbed.length,nose=S.noseTouch&&!quad&&got;
+ if((nose||active&&Object.keys(hands).length)&&now-depthAt>80&&v.readyState>=2){
   d2.drawImage(v,0,v.videoHeight/2,v.videoWidth,v.videoHeight/2,0,0,128,128);
   depthPix=d2.getImageData(0,0,128,128).data;depthAt=now;
  }
  // طرف الأنف: أمام العينين وتحتهما بنحو 3 سم
  const{m}=head,noseTip=head.p.map((x,i)=>x-m[8+i]*.03-m[4+i]*.03);
- const contact=(i,radius,pos,enabled,deepest,size,soft)=>{
+ const contact=(i,radius,pos,enabled,deepest)=>{
   const s=springs[i];let target=0;s.on=false;
   if(pos){
    const q=toScene(pos),dist=len(q),dir=q.map(x=>x/(dist||1)),surf=surfaceAt(dir);
    const depth=dist+radius*.5-surf;
-   if(depth>0){target=Math.min(depth,deepest*Math.min(1,size))*soft;s.on=true;s.point=dir.map(x=>x*surf);}
+   if(depth>0){target=Math.min(depth,deepest)*S.softness;s.on=true;s.point=dir.map(x=>x*surf);}
   }
   // نابض قليل التخميد: يتبع الضغط ثم يهتز عند رفع اليد
   s.v+=((target-s.a)*260-s.v*9)*dt;s.a=clamp(s.a+s.v*dt,-.3,.6);
   if(!enabled){s.a=0;s.v=0;}
-  touchData.set([...s.point,s.a],i*4);touchRadius[i]=radius*1.8*size;
+  touchData.set([...s.point,s.a],i*4);touchRadius[i]=radius*1.8;
  };
- updatePull(dt,active&&S.pinchGrab);
  ['left','right'].forEach((side,h)=>CONTACTS.forEach(([name,radius],j)=>
-  // اليد الممسكة لا تدفع ما تمسكه
-  contact(h*5+j,radius,active&&!pulls[h].on&&hands[side]?.[name],active,.12,S.handSize,S.softness)));
+  contact(h*4+j,radius,active&&hands[side]?.[name],active,.12)));
  // انضغاط الأنف صغير: يُرى التلامس دون أن يتراجع الوجه
- contact(10,.025,nose&&noseTip,nose,.025,S.noseSize,S.noseSoft);
-}
-
-/* ================= نقطة الصوت ================= */
-// تُحفظ لكل فيديو بإحداثيات الصورة (u يميناً، w أعلى) ومعها صورة صغيرة لما حولها لتتبعه
-const SP=32,SW=96;   // القالب 32 نقطة ≈ 15°، ونافذة البحث 96 نقطة
-const snd={key:null,u:.5,w:.5,home:null,anchor:null,recent:null,at:0,time:-1,lost:0};
-let editSound=false,soundGrab=null,stale=null,audio=null;
-const tc=document.createElement('canvas'),tg=tc.getContext('2d',{willReadFrequently:true});
-// جزء من الصورة بمقياس ثابت (384 نقطة على 180°)، ابتداءً من (x0,y0)
-function grey(x0,y0,n){
- tc.width=tc.height=n;tg.fillStyle='#000';tg.fillRect(0,0,n,n);
- const W=v.videoWidth,H=v.videoHeight/2;tg.drawImage(v,0,0,W,H,-x0,-y0,384,384);
- const d=tg.getImageData(0,0,n,n).data,g=new Float32Array(n*n);
- for(let i=0;i<g.length;i++)g[i]=d[i*4]*.3+d[i*4+1]*.6+d[i*4+2]*.1;
- return g;
-}
-// متوسط الفرق بين القالب والنافذة بعد طرح السطوع العام
-function differ(img,n,x,y,t){
- let mi=0,mt=0,c=0;
- for(let j=0;j<SP;j+=2)for(let i=0;i<SP;i+=2){mi+=img[(y+j)*n+x+i];mt+=t[j*SP+i];c++;}
- mi/=c;mt/=c;let s=0;
- for(let j=0;j<SP;j+=2)for(let i=0;i<SP;i+=2)s+=Math.abs(img[(y+j)*n+x+i]-mi-t[j*SP+i]+mt);
- return s/c;
-}
-function search(img,n,step,score){
- let best=1e9,bx=0,by=0;
- const look=(x,y)=>{if(x<0||y<0||x>n-SP||y>n-SP)return;const s=score(x,y);if(s<best){best=s;bx=x;by=y;}};
- for(let y=0;y<=n-SP;y+=step)for(let x=0;x<=n-SP;x+=step)look(x,y);
- const cx=bx,cy=by;
- for(let y=cy-step+1;y<cy+step;y++)for(let x=cx-step+1;x<cx+step;x++)look(x,y);
- return{x:bx,y:by,s:best};
-}
-const corner=(u,w)=>[Math.round(u*384-SW/2),Math.round((1-w)*384-SW/2)];
-function patch(u,w){
- const img=grey(...corner(u,w),SW),t=new Float32Array(SP*SP),o=(SW-SP)/2;
- for(let j=0;j<SP;j++)for(let i=0;i<SP;i++)t[j*SP+i]=img[(o+j)*SW+o+i];
- return t;
-}
-function loadPoint(){
- const key=files[current]?.name;if(snd.key===key)return;
- const p=S.soundPts[key];
- Object.assign(snd,{key,u:p?.u??.5,w:p?.w??.5,home:p?{u:p.u,w:p.w}:null,anchor:p?.t?Float32Array.from(p.t):null,recent:null,time:-1,lost:0});
-}
-function savePoint(){
- snd.anchor=patch(snd.u,snd.w);snd.recent=null;snd.home={u:snd.u,w:snd.w};snd.lost=0;
- S.soundPts[snd.key]={u:snd.u,w:snd.w,t:Array.from(snd.anchor,Math.round)};save();
-}
-function track(now){
- if(!S.soundFollow||!snd.anchor||soundGrab||v.readyState<2||now-snd.at<150||v.currentTime===snd.time)return;
- snd.at=now;snd.time=v.currentTime;
- const[x0,y0]=corner(snd.u,snd.w),img=grey(x0,y0,SW),recent=snd.recent||snd.anchor;
- const m=search(img,SW,4,(x,y)=>Math.min(differ(img,SW,x,y,recent),differ(img,SW,x,y,snd.anchor)+2)
-   +Math.hypot(x-(SW-SP)/2,y-(SW-SP)/2)*.08);
- if(m.s<18){
-  snd.lost=0;snd.u=clamp((x0+m.x+SP/2)/384,0,1);snd.w=clamp(1-(y0+m.y+SP/2)/384,0,1);
-  // القالب الحديث يتغير ببطء حتى يلحق التفات الرأس دون أن ينزلق
-  snd.recent=Float32Array.from(recent,(p,i)=>p*.85+img[(m.y+(i/SP|0))*SW+m.x+i%SP]*.15);
- }else if(++snd.lost>10){
-  // ضاع الهدف (قفزة أو إعادة المقطع): نبحث عن الصورة الأصلية في الإطار كله
-  snd.lost=0;const all=grey(0,0,384),f=search(all,384,4,(x,y)=>differ(all,384,x,y,snd.anchor));
-  if(f.s<16){snd.u=(f.x+SP/2)/384;snd.w=1-(f.y+SP/2)/384;snd.recent=null;}
- }
-}
-const dirOf=(u,w)=>{const a=(u-.5)*Math.PI,b=(w-.5)*Math.PI;return[Math.sin(a)*Math.cos(b),Math.sin(b),-Math.cos(a)*Math.cos(b)];};
-// موضع النقطة في الغرفة: على سطح المجسم، فتقترب وتبتعد مع خريطة العمق
-function soundWorld(){
- const d=dirOf(snd.u,snd.w),r=Math.min(surfaceAt(d),20),R=rot(),s=d.map((x,i)=>x*(Number.isFinite(r)?r:1.5)+move[i]);
- return[0,1,2].map(k=>origin[k]+R[k]*s[0]+R[3+k]*s[1]+R[6+k]*s[2]);
-}
-// القرصة: ما تراه خلف أصابعك هو موضع النقطة
-function aimSound(from,through){
- const a=toScene(from),b=toScene(through),d=norm(sub(b,a));
- for(let t=.1;t<30;t*=1.03){
-  const p=a.map((x,i)=>x+d[i]*t),l=len(p),n=p.map(x=>x/l);
-  if(l>=surfaceAt(n)){
-   snd.u=clamp(Math.atan2(n[0],-n[2])/Math.PI+.5,0,1);snd.w=clamp(Math.asin(n[1])/Math.PI+.5,0,1);return;}
- }
-}
-function dragSound(held,rays){
- if(!soundGrab){
-  // القرصة التي ضغطت الزر لا تسحب النقطة؛ ننتظر قرصة جديدة
-  stale??=new Set(held);for(const x of stale)if(!held.has(x))stale.delete(x);
-  const r=rays.find(r=>held.has(r.s)&&!stale.has(r.s));
-  if(!r)return;
-  soundGrab={source:r.s,playing:!v.paused};v.pause();   // نوقف الفيديو لتلصقها بدقة
- }
- const r=rays.find(r=>r.s===soundGrab.source);
- if(!r||!held.has(r.s))return dropSound();
- const h=hands[r.side];
- if(h?.thumb)aimSound(head.p,h.tip.map((x,i)=>(x+h.thumb[i])/2));
- else if(r.m)aimSound([r.m[12],r.m[13],r.m[14]],[0,1,2].map(i=>r.m[12+i]-r.m[8+i]));
-}
-function dropSound(){
- if(!soundGrab)return;const{playing}=soundGrab;soundGrab=null;
- savePoint();if(playing)v.play();
-}
-// أيقونة مكبر الصوت العائمة أثناء التعديل
-const ic=document.createElement('canvas');ic.width=ic.height=128;
-{const g=ic.getContext('2d');g.fillStyle='#2f6fe0';g.beginPath();g.arc(64,64,60,0,7);g.fill();
- g.lineWidth=5;g.strokeStyle='#fff';g.stroke();g.translate(28,28);g.scale(3,3);g.fillStyle='#fff';
- g.fill(new Path2D('M3 9h4l5-5v16l-5-5H3z'));g.lineWidth=2;g.lineCap='round';g.stroke(new Path2D('M15 9a4 4 0 010 6M18 6a8 8 0 010 12'));
- // نقطة صغيرة في المركز تحدد الموضع بدقة
-}
-let icTex=null;
-function drawSoundIcon(){
- const c=soundWorld(),n=norm(sub(head.p,c)),r=norm(cross([head.m[4],head.m[5],head.m[6]],n)),u=cross(n,r),size=len(sub(head.p,c))*(soundGrab?.13:.1);
- if(!icTex){icTex=texture(3);gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,ic);gl.activeTexture(gl.TEXTURE0);}
- const q=quadProg.u;gl.uniform1i(q('T'),3);
- // فوق النقطة قليلاً حتى لا تغطي الفم
- gl.uniform3fv(q('C'),c.map((x,i)=>x+u[i]*size*.75));
- gl.uniform3fv(q('R'),r.map(x=>x*size));gl.uniform3fv(q('U'),u.map(x=>x*size));
- gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
- return c;
-}
-// الصوت المكاني
-function routeSound(){
- if(!audio){
-  if(!S.spatial||!window.AudioContext)return;
-  const ctx=new AudioContext(),source=ctx.createMediaElementSource(v);
-  audio={ctx,source,panner:new PannerNode(ctx,{panningModel:'HRTF',distanceModel:'inverse',refDistance:1,rolloffFactor:.6})};
-  audio.panner.connect(ctx.destination);
- }
- audio.source.disconnect();
- audio.source.connect(S.spatial&&session?audio.panner:audio.ctx.destination);
- audio.ctx.resume();
-}
-function placeSound(m){
- if(!audio||!S.spatial)return;
- const n=audio.panner,l=audio.ctx.listener,put=(o,name,a)=>['X','Y','Z'].forEach((k,i)=>o[name+k].value=a[i]);
- put(n,'position',soundWorld());
- if(l.positionX){put(l,'position',[m[12],m[13],m[14]]);put(l,'forward',[-m[8],-m[9],-m[10]]);put(l,'up',[m[4],m[5],m[6]]);}
-}
-
-/* ================= الإمساك بالقرص ================= */
-const pulls=[0,1].map(()=>({on:false,closed:false,at:[0,0,0],start:[0,0,0],d:[0,0,0],v:[0,0,0],r:0}));
-const pullData=new Float32Array(8),pullShift=new Float32Array(6);
-function updatePull(dt,enabled){
- ['left','right'].forEach((side,h)=>{
-  const p=pulls[h],hand=hands[side],thumb=hand?.thumb;
-  const gap=thumb?len(sub(hand.tip,thumb)):1,was=p.closed;
-  p.closed=gap<(was?.045:.025);
-  const mid=thumb&&toScene(hand.tip.map((x,i)=>(x+thumb[i])/2));
-  if(!enabled||!p.closed)p.on=false;
-  else if(!was){
-   // لا نمسك إلا إن بدأت القرصة عند سطح المشهد
-   const l=len(mid),dir=mid.map(x=>x/(l||1)),surf=surfaceAt(dir);
-   if(Math.abs(l-surf)<.06){p.on=true;p.at=dir.map(x=>x*surf);p.start=mid;p.d=[0,0,0];p.v=[0,0,0];p.r=.18*S.handSize;}
-  }
-  if(p.on){
-   const d=sub(mid,p.start),l=len(d),k=Math.min(1,.12/(l||1));
-   p.d=d.map(x=>x*k);p.v=[0,0,0];
-  }else{
-   // بعد الإفلات يرتد إلى مكانه مع اهتزاز خفيف
-   p.v=p.v.map((x,i)=>x+(-p.d[i]*260-x*9)*dt);p.d=p.d.map((x,i)=>x+p.v[i]*dt);
-   if(!enabled||len(p.d)<.0005&&len(p.v)<.005){p.d=[0,0,0];p.v=[0,0,0];p.r=0;}
-  }
-  pullData.set([...p.at,p.r],h*4);pullShift.set(p.d,h*3);
- });
+ contact(8,.025,nose&&noseTip,nose,.025);
 }
 
 /* ================= جلسة النظارة ================= */
@@ -850,7 +680,6 @@ async function enterXR(){
  session=await navigator.xr.requestSession(xrMode,opts);
  cancelAnimationFrame(flatId);
  await gl.makeXRCompatible();
- routeSound();
  // الافتراضي يحذف كل ما هو أقرب من 10 سم، فيختفي الوجه قبل أن يلمسه أنفك
  session.updateRenderState({baseLayer:new XRWebGLLayer(session,gl),depthNear:.02,depthFar:1000});
  const space=await session.requestReferenceSpace('local');
@@ -860,9 +689,9 @@ async function enterXR(){
  recenterSoon(15);menuOpen=false;quad=null;head=null;lastTime=-1;
  let prevT=0,lastPaint=0,lastSig='';
  const selects=[],was={},held=new Set(),rayState=new Map();
- session.addEventListener('selectstart',e=>{selects.push(e.inputSource);held.add(e.inputSource);audio?.ctx.resume();});
- session.addEventListener('selectend',e=>{held.delete(e.inputSource);if(grab?.source===e.inputSource)endGrab();if(soundGrab?.source===e.inputSource)dropSound();});
- session.addEventListener('end',()=>{session=null;origin=[0,0,0];move=[0,0,0];yaw0=pitch0=0;menuOpen=false;quad=null;grab=null;grabbed=[];lastTime=-1;dropSound();editSound=false;routeSound();flat();});
+ session.addEventListener('selectstart',e=>{selects.push(e.inputSource);held.add(e.inputSource);});
+ session.addEventListener('selectend',e=>{held.delete(e.inputSource);if(grab?.source===e.inputSource)endGrab();});
+ session.addEventListener('end',()=>{session=null;origin=[0,0,0];move=[0,0,0];yaw0=pitch0=0;menuOpen=false;quad=null;grab=null;grabbed=[];lastTime=-1;flat();});
  const loop=(time,frame)=>{
   if(!session)return;
   session.requestAnimationFrame(loop);
@@ -883,7 +712,7 @@ async function enterXR(){
    if(s.hand&&frame.getJointPose){
     const joint=n=>{const sp=s.hand.get(n),j=sp&&frame.getJointPose(sp,space);return j?[j.transform.position.x,j.transform.position.y,j.transform.position.z]:null;};
     const tip=joint('index-finger-tip'),palm=joint('middle-finger-metacarpal');
-    if(tip&&palm)hands[side]={tip,palm,thumb:joint('thumb-tip'),middle:joint('middle-finger-tip'),ring:joint('ring-finger-tip'),pinky:joint('pinky-finger-tip'),normal:palmNormal(joint('wrist'),joint('index-finger-metacarpal'),joint('pinky-finger-metacarpal')),joints:[...s.hand.keys()].map(joint).filter(Boolean)};
+    if(tip&&palm)hands[side]={tip,palm,thumb:joint('thumb-tip'),middle:joint('middle-finger-tip'),normal:palmNormal(joint('wrist'),joint('index-finger-metacarpal'),joint('pinky-finger-metacarpal')),joints:[...s.hand.keys()].map(joint).filter(Boolean)};
    }
    const rp=s.targetRaySpace&&frame.getPose(s.targetRaySpace,space);
    rays.push({s,side,m:rp&&rp.transform.matrix});
@@ -901,8 +730,8 @@ async function enterXR(){
   if((session.visibilityState==='visible'||!session.visibilityState)&&!held.size)checkClap(now);
   else clap.apartAt=-1e9;
   const pinches=[];
-  if(S.grabScene&&!quad&&!editSound)for(const r of rays){
-   if(!held.has(r.s)||pulls[r.side==='left'?0:1].on)continue;
+  if(S.grabScene&&!quad)for(const r of rays){
+   if(!held.has(r.s))continue;
    const h=hands[r.side];
    const at=h?.thumb?h.tip.map((x,i)=>(x+h.thumb[i])/2):r.m&&[r.m[12],r.m[13],r.m[14]];
    if(at)pinches.push({source:r.s,at});
@@ -957,9 +786,6 @@ async function enterXR(){
   }
   selects.length=0;
   updateTouch(dt,now);
-  // فتح القائمة (بالتصفيق) ينهي تعديل نقطة الصوت
-  if(editSound&&quad){dropSound();editSound=false;}
-  if(got&&(editSound||S.spatial)){loadPoint();if(editSound)dragSound(held,rays);track(now);placeSound(m);}
 
   if(quad){
    const sig=[...hover].join()+tab+!!grab;
@@ -979,11 +805,6 @@ async function enterXR(){
    const P=view.projectionMatrix,V=view.transform.inverse.matrix;
    if(got){drawFill(P,V);drawMesh(P,V);}
    drawOverlay(P,V,p.height,cursors);
-   if(editSound&&got){
-    // الأيقونة ونقطة صفراء في موضع الصوت بالضبط
-    gl.useProgram(quadProg);gl.uniformMatrix4fv(quadProg.u('P'),false,P);gl.uniformMatrix4fv(quadProg.u('V'),false,V);
-    const at=drawSoundIcon();gl.useProgram(dotProg);gl.uniform3fv(dotProg.u('pos'),at);gl.uniform1f(dotProg.u('radius'),.006);gl.uniform4fv(dotProg.u('color'),[1,.83,0,1]);gl.drawArrays(gl.POINTS,0,1);
-   }
   }
  };
  session.requestAnimationFrame(loop);
@@ -1008,12 +829,9 @@ $('keyc').oninput=e=>{S.keyColor=rgb(e.target.value);S.key=true;save();};
 $('bgc').oninput=e=>{S.bg=rgb(e.target.value);S.passthrough=false;save();};
 $('hands').onchange=e=>{S.showHands=e.target.checked;save();};
 $('touch').onchange=e=>{S.touch=e.target.checked;save();};
-$('pinch').onchange=e=>{S.pinchGrab=e.target.checked;save();};
 $('nose').onchange=e=>{S.noseTouch=e.target.checked;save();};
 $('grabScene').onchange=e=>{S.grabScene=e.target.checked;save();};
 $('dclap').onchange=e=>{S.doubleClap=e.target.checked;save();};
-$('spatial').onchange=e=>{S.spatial=e.target.checked;save();routeSound();};
-$('follow').onchange=e=>{S.soundFollow=e.target.checked;save();};
 $('cut').onchange=e=>{S.cut=e.target.checked;save();};
 $('fill').onchange=e=>{S.fillMode=+e.target.value;blurred=-2;save();};
 $('q').onchange=e=>{S.quality=+e.target.value;save();buildGrid();};
@@ -1021,7 +839,7 @@ $('q').value=S.quality;
 const seek=$('seek');seek.oninput=()=>seekTo(seek.value*v.duration);
 function sync(){
  for(const[r,ctl,t]of sliders){t.textContent=ctl[0]+': '+ctl[1]().toFixed(ctl[7]);if(document.activeElement!==r)r.value=ctl[1]();}
- $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('pinch').checked=S.pinchGrab;$('grabScene').checked=S.grabScene;$('spatial').checked=S.spatial;$('follow').checked=S.soundFollow;$('dclap').checked=S.doubleClap;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
+ $('key').checked=S.key;$('hands').checked=S.showHands;$('touch').checked=S.touch;$('nose').checked=S.noseTouch;$('grabScene').checked=S.grabScene;$('dclap').checked=S.doubleClap;$('cut').checked=S.cut;if(document.activeElement!==$('fill'))$('fill').value=S.fillMode;
  if(document.activeElement!==$('keyc'))$('keyc').value=hex(S.keyColor);
  if(document.activeElement!==$('bgc'))$('bgc').value=hex(S.bg);
  if(v.duration&&document.activeElement!==seek)seek.value=v.currentTime/v.duration;
